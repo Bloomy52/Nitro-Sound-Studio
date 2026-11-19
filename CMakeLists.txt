@@ -30,9 +30,26 @@ target_compile_features(ds_studio_core PUBLIC cxx_std_17)
 target_include_directories(ds_studio_core PUBLIC src)
 ds_studio_configure(ds_studio_core)
 
+# Live output through the vendored miniaudio (third_party/miniaudio); nothing else links it.
+add_library(ds_studio_playback STATIC src/playback.cpp src/miniaudio_impl.cpp)
+target_link_libraries(ds_studio_playback PUBLIC ds_studio_core)
+target_include_directories(ds_studio_playback SYSTEM PRIVATE third_party/miniaudio)
+if(APPLE)
+  target_link_libraries(ds_studio_playback PUBLIC "-framework CoreFoundation" "-framework CoreAudio"
+                        "-framework AudioToolbox")
+elseif(UNIX)
+  target_link_libraries(ds_studio_playback PUBLIC pthread dl m)
+endif()
+ds_studio_configure(ds_studio_playback)
+# miniaudio is third-party code: it keeps its own warnings policy.
+set_source_files_properties(src/miniaudio_impl.cpp PROPERTIES COMPILE_OPTIONS "-w")
+if(MSVC)
+  set_source_files_properties(src/miniaudio_impl.cpp PROPERTIES COMPILE_OPTIONS "/w")
+endif()
+
 add_executable(ds-studio main.cpp src/catalog_json.cpp src/audio_output.cpp src/render_wav.cpp
   src/export_midi.cpp src/export_sf2.cpp)
-target_link_libraries(ds-studio PRIVATE ds_studio_core)
+target_link_libraries(ds-studio PRIVATE ds_studio_core ds_studio_playback)
 ds_studio_configure(ds-studio)
 
 include(CTest)

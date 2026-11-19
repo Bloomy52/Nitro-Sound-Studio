@@ -2,15 +2,18 @@
 #include "export_midi.h"
 #include "export_sf2.h"
 #include "piano_roll.h"
+#include "playback.h"
 #include "render_wav.h"
 #include "sdat_catalog.h"
 
+#include <chrono>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <thread>
 
 namespace {
 
@@ -155,6 +158,46 @@ int roll(int argc, Char* argv[]) {
 }
 
 template <typename Char>
+int play(int argc, Char* argv[]) {
+    std::optional<std::uint32_t> effect;
+    bool stream = false, null_device = false, repeat = false;
+    unsigned seconds = 10;
+    for (int i = 4; i < argc; ++i) {
+        const auto option = std::filesystem::path(argv[i]);
+        if (option == "--stream") {
+            stream = true;
+        } else if (option == "--null-device") {
+            null_device = true;
+        } else if (option == "--repeat") {
+            repeat = true;
+        } else if (option == "--effect" && i + 1 < argc) {
+            effect = read_number(argv[++i]);
+        } else if (option == "--seconds" && i + 1 < argc) {
+            seconds = read_number(argv[++i]);
+        } else {
+            throw std::invalid_argument("Unknown play option or missing option value");
+        }
+    }
+    const std::filesystem::path archive = argv[2];
+    const auto index = read_number(argv[3]);
+    ds_studio::Playback playback([&] {
+        return stream ? ds_studio::make_stream_source(archive, index)
+                      : ds_studio::make_sequence_source(archive, index, effect);
+    }, null_device, 100, repeat);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    while (!playback.finished() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    std::cerr << (playback.finished() ? "Finished" : "Stopped") << " at " << std::fixed
+              << std::setprecision(2) << playback.position() << " s on " << playback.backend() << '\n';
+    if (const auto error = playback.error(); !error.empty()) {
+        std::cerr << "error: " << error << '\n';
+        return 1;
+    }
+    return 0;
+}
+
+template <typename Char>
 int run(int argc, Char* argv[]) {
     try {
         if (argc >= 2) {
@@ -176,6 +219,9 @@ int run(int argc, Char* argv[]) {
             if (argc >= 4 && command == "roll") {
                 return roll(argc, argv);
             }
+            if (argc >= 4 && command == "play") {
+                return play(argc, argv);
+            }
             if (argc == 5 && command == "export-sf2") {
                 const auto report = ds_studio::export_sf2(argv[2], read_number(argv[3]), argv[4]);
                 std::cerr << "Exported " << report.presets << " presets, " << report.zones
@@ -196,7 +242,9 @@ int run(int argc, Char* argv[]) {
                      " [--effect <SSAR entry>] [--max-ticks <ticks>] [--no-loop-markers]\n"
                      "       ds-studio export-sf2 <file.sdat> <SBNK INFO index> <new.sf2>\n"
                      "       ds-studio render-stream <file.sdat> <STRM INFO index> <new.wav>\n"
-                     "       ds-studio roll <file.sdat> <INFO index> [--effect <SSAR entry>]\n";
+                     "       ds-studio roll <file.sdat> <INFO index> [--effect <SSAR entry>]\n"
+                     "       ds-studio play <file.sdat> <INFO index> [--stream] [--effect <SSAR entry>]"
+                     " [--seconds <seconds>] [--repeat] [--null-device]\n";
         return 2;
     } catch (const ds_studio::CatalogError& error) {
         std::cerr << ds_studio::error_name(error.code()) << ": " << error.what() << '\n';
