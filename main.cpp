@@ -1,4 +1,5 @@
 #include "catalog_json.h"
+#include "export_midi.h"
 #include "render_wav.h"
 #include "sdat_catalog.h"
 
@@ -34,6 +35,15 @@ int inspect(const std::filesystem::path& archive) {
     return 0;
 }
 
+void report_unsupported(const ds_studio::PlaybackReport& report) {
+    for (std::size_t opcode = 0; opcode < report.unsupported.size(); ++opcode) {
+        if (const auto count = report.unsupported[opcode]) {
+            std::cerr << "Unsupported opcode 0x" << std::hex << opcode << std::dec
+                      << " encountered " << count << " time(s)\n";
+        }
+    }
+}
+
 template <typename Char>
 int render(int argc, Char* argv[]) {
     unsigned rate = 32768;
@@ -57,12 +67,7 @@ int render(int argc, Char* argv[]) {
 
     const auto report = ds_studio::render_wav(argv[2], read_number(argv[3]), effect, argv[4],
                                               rate, max_seconds);
-    for (std::size_t opcode = 0; opcode < report.unsupported.size(); ++opcode) {
-        if (const auto count = report.unsupported[opcode]) {
-            std::cerr << "Unsupported opcode 0x" << std::hex << opcode << std::dec
-                      << " encountered " << count << " time(s)\n";
-        }
-    }
+    report_unsupported(report);
     if (report.missing_notes) std::cerr << "Notes with missing or unsupported instruments: " << report.missing_notes << '\n';
     if (report.rejected_notes) std::cerr << "Notes rejected by voice priority: " << report.rejected_notes << '\n';
     if (report.zero_length_notes) std::cerr << "Zero-length notes treated as held notes: " << report.zero_length_notes << '\n';
@@ -85,6 +90,38 @@ int render(int argc, Char* argv[]) {
 }
 
 template <typename Char>
+int midi(int argc, Char* argv[]) {
+    std::optional<std::uint32_t> effect;
+    std::uint32_t max_ticks = 46080;
+    bool markers = true;
+    for (int i = 5; i < argc; ++i) {
+        const auto option = std::filesystem::path(argv[i]);
+        if (option == "--no-loop-markers") {
+            markers = false;
+        } else if (option == "--effect" && i + 1 < argc) {
+            effect = read_number(argv[++i]);
+        } else if (option == "--max-ticks" && i + 1 < argc) {
+            max_ticks = read_number(argv[++i]);
+        } else {
+            throw std::invalid_argument("Unknown MIDI option or missing option value");
+        }
+    }
+    const auto report = ds_studio::export_midi(argv[2], read_number(argv[3]), effect, argv[4],
+                                               max_ticks, markers);
+    std::cerr << "Exported " << report.ticks << " ticks at 48 PPQN"
+              << (report.loop_markers ? " with Duke Nukem loop markers\n" : "\n");
+    report_unsupported(report.playback);
+    if (report.ambiguous_loop) std::cerr << "Repeat regions do not establish one shared loop\n";
+    if (report.duration_limited) std::cerr << "MIDI tick limit reached\n";
+    if (report.extra_port) std::cerr << "A second MIDI port is needed for all melodic tracks\n";
+    if (report.tempo_clamped) std::cerr << "A tempo exceeded the Standard MIDI File tempo range\n";
+    if (report.playback.zero_length_notes) {
+        std::cerr << "Zero-length SSEQ notes exported with a minimum MIDI duration of one tick\n";
+    }
+    return 0;
+}
+
+template <typename Char>
 int run(int argc, Char* argv[]) {
     try {
         if (argc >= 2) {
@@ -95,10 +132,15 @@ int run(int argc, Char* argv[]) {
             if (argc >= 5 && command == "render") {
                 return render(argc, argv);
             }
+            if (argc >= 5 && command == "export-midi") {
+                return midi(argc, argv);
+            }
         }
         std::cerr << "Usage: ds-studio inspect <file.sdat> --json\n"
                      "       ds-studio render <file.sdat> <INFO index> <new.wav>"
-                     " [--effect <SSAR entry>] [--rate <Hz>] [--max-seconds <seconds>]\n";
+                     " [--effect <SSAR entry>] [--rate <Hz>] [--max-seconds <seconds>]\n"
+                     "       ds-studio export-midi <file.sdat> <INFO index> <new.mid>"
+                     " [--effect <SSAR entry>] [--max-ticks <ticks>] [--no-loop-markers]\n";
         return 2;
     } catch (const ds_studio::CatalogError& error) {
         std::cerr << ds_studio::error_name(error.code()) << ": " << error.what() << '\n';
