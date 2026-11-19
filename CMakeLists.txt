@@ -19,7 +19,11 @@ function(ds_studio_configure target)
   endif()
 endfunction()
 
-add_library(ds_studio_core STATIC src/sdat_catalog.cpp)
+add_library(ds_studio_core STATIC
+  src/sdat_catalog.cpp
+  src/sequence_inputs.cpp
+  src/sequence_player.cpp
+)
 target_compile_features(ds_studio_core PUBLIC cxx_std_17)
 target_include_directories(ds_studio_core PUBLIC src)
 ds_studio_configure(ds_studio_core)

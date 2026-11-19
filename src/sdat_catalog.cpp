@@ -331,9 +331,11 @@ void read_assets(Catalog& catalog, const Reader& reader, const InfoRecords& info
 
         auto name = read_name(reader, symb, names, i, kind_name(type.kind), name_stride);
         Asset asset{type.kind, i, id, files[id], std::move(name.source_name),
-            std::move(name.display_name), {}, {}, {}, {}, {}, {}};
+            std::move(name.display_name), {}, {}, {}, {}, {}, {}, {}, {}};
         if (type.kind == AssetKind::sequence) {
             asset.bank_id = reference_id(reader.u16(record + 4));
+            asset.volume = reader.u8(record + 6);
+            asset.channel_priority = reader.u8(record + 7);
             asset.player_id = reader.u8(record + 9);
         } else if (type.kind == AssetKind::stream) {
             asset.player_id = reader.u8(record + 6);
@@ -499,7 +501,7 @@ const char* error_name(CatalogErrorCode code) {
 CatalogError::CatalogError(CatalogErrorCode code, const std::string& message)
     : std::runtime_error(message), code_(code) {}
 
-Catalog inspect_sdat(const std::filesystem::path& path) {
+OpenSdat open_sdat(const std::filesystem::path& path) {
     std::ifstream input(path, std::ios::binary | std::ios::ate);
     const std::streamoff length = input ? static_cast<std::streamoff>(input.tellg()) : -1;
     if (length < 0 || static_cast<std::uintmax_t>(length) > std::numeric_limits<std::uint32_t>::max()
@@ -511,7 +513,12 @@ Catalog inspect_sdat(const std::filesystem::path& path) {
     if (!input || (!bytes.empty() && !input.read(reinterpret_cast<char*>(bytes.data()), length))) {
         throw CatalogError(CatalogErrorCode::io, "Cannot read SDAT input");
     }
-    return parse(bytes);
+    auto catalog = parse(bytes);
+    return {std::move(bytes), std::move(catalog)};
+}
+
+Catalog inspect_sdat(const std::filesystem::path& path) {
+    return open_sdat(path).catalog;
 }
 
 }
