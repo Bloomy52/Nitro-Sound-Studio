@@ -71,7 +71,10 @@ def fixture(named=True, partial=False):
             [], [], [], [b"Stream\0"]
         ])
 
-    files = [wave, seq, stream, bank, seq, wave, wave]
+    return assemble_archive([wave, seq, stream, bank, seq, wave, wave], info, symbols)
+
+
+def assemble_archive(files, info, symbols):
     fat_size = 12 + 16 * len(files)
     file_start = 64 + len(symbols) + len(info) + fat_size
     fat_entries = bytearray()
@@ -84,7 +87,7 @@ def fixture(named=True, partial=False):
     sections = [symbols, info, block(b"FAT ", struct.pack("<I", len(files)) + fat_entries),
                 block(b"FILE", file_body)]
     header = bytearray(struct.pack("<4sHHIHH", b"SDAT", 0xFEFF, 0x100,
-                                   64 + sum(map(len, sections)), 64, 4 if named else 3))
+                                   64 + sum(map(len, sections)), 64, 4 if symbols else 3))
     offset = 64
     for section in sections:
         header += struct.pack("<II", offset if section else 0, len(section))
@@ -92,35 +95,119 @@ def fixture(named=True, partial=False):
     return header + bytes(64 - len(header)) + b"".join(sections)
 
 
+def nested_fixture(named=True):
+    def sfx(offset, bank, volume):
+        return struct.pack("<iH4B2x", offset, bank, volume, 7, 8, 2)
+
+    events = b"\xff\xff"
+    entries = sfx(1, 0, 90) + sfx(-1, 0xFFFF, 0) + sfx(0, 0, 100) + sfx(1, 0, 110)
+    ssar = nitro_file(b"SSAR", block(b"DATA", struct.pack("<II", 32 + len(entries), 4)
+                                     + entries + events))
+    first_wave = struct.pack("<BBHHHI", 0, 0, 8000, 2094, 0, 1) + b"\x01\x02\x03\x04"
+    second_wave = struct.pack("<BBHHHI", 1, 1, 16000, 1047, 1, 2) + bytes(12)
+    swar = nitro_file(b"SWAR", block(b"DATA", bytes(32)
+                      + struct.pack("<III", 2, 68, 68 + len(first_wave))
+                      + first_wave + second_wave))
+    sbnk = nitro_file(b"SBNK", block(b"DATA", bytes(36)))
+    info = record_section(b"INFO", [
+        [],
+        [None, struct.pack("<HH", 2, 0)],
+        [struct.pack("<6H", 1, 0, 1, 0xFFFF, 0xFFFF, 0xFFFF)],
+        [None, struct.pack("<HH", 0, 0)],
+        [None, None, struct.pack("<HHI", 4, 0x8001, 256)],
+        [struct.pack("<IBHxIBHxI", 2, 3, 8, 1, 1, 6, 0)],
+        [bytes([2, 5, 3])],
+        [],
+    ])
+    symbols = b""
+    if named:
+        # SSAR symbol rows are pairs of offsets. A separate list names its entries.
+        symbols = record_section(b"SYMB", [
+            [], [], [b"FX bank\0"], [None, b"FX waves\0"], [None, None, b"SFX player\0"],
+            [b"FX group\0"], [b"Stream channels\0"], [],
+        ])
+        table_offset = len(symbols)
+        list_offset = table_offset + 20
+        archive_name_offset = list_offset + 12
+        symbols += struct.pack("<IIIII", 2, 0, 0, archive_name_offset, list_offset)
+        symbols += struct.pack("<III", 2, archive_name_offset + 8, 0)
+        symbols += b"Effects\0Hit\0"
+        struct.pack_into("<I", symbols, 12, table_offset)
+        struct.pack_into("<I", symbols, 4, len(symbols))
+    return assemble_archive([swar, sbnk, ssar], info, symbols)
+
+
 def compare_with_ndspy(path, catalog):
     from ndspy.soundArchive import SDAT
 
     archive = SDAT.fromFile(str(path))
     rows = []
+    def sequence_fields(name, sequence):
+        offset = sequence.firstEventOffset
+        return (name, offset if offset != -1 else None,
+                sequence.bankID if sequence.bankID != 0xFFFF else None, sequence.volume,
+                sequence.channelPressure, sequence.polyphonicPressure, sequence.playerID)
+
     for kind, assets in (("SSEQ", archive.sequences), ("SBNK", archive.banks),
-                         ("SWAR", archive.waveArchives), ("STRM", archive.streams)):
+                         ("SWAR", archive.waveArchives), ("STRM", archive.streams),
+                         ("SSAR", archive.sequenceArchives)):
         for index, (name, asset) in enumerate(assets):
             if asset is None:
                 continue
             row = (kind, index, asset.dataMergeOptimizationID, name)
             if kind == "SSEQ":
-                row += (asset.bankID if asset.bankID != 0xFFFF else None,)
+                row += (asset.bankID if asset.bankID != 0xFFFF else None, asset.playerID)
+            elif kind == "STRM":
+                row += (asset.playerID,)
             elif kind == "SBNK":
                 # ndspy omits trailing unused slots. The catalog keeps all four.
                 slots = asset.waveArchiveIDs
                 row += (slots + [None] * (4 - len(slots)),)
+            elif kind == "SSAR":
+                row += (len(asset.eventsData), [sequence_fields(*pair) for pair in asset.sequences])
+            elif kind == "SWAR":
+                row += ([(int(w.waveType), w.isLooped, w.sampleRate, w.time, w.loopOffset,
+                          w.totalLength - w.loopOffset) for w in asset.waves],)
             rows.append(row)
 
     actual = []
     for asset in catalog["assets"]:
         row = tuple(asset[key] for key in ("kind", "index", "file_id", "source_name"))
         if asset["kind"] == "SSEQ":
-            row += (asset["bank_id"],)
+            row += (asset["bank_id"], asset["player_id"])
+        elif asset["kind"] == "STRM":
+            row += (asset["player_id"],)
         elif asset["kind"] == "SBNK":
             row += (asset["wave_archive_ids"],)
+        elif asset["kind"] == "SSAR":
+            keys = ("source_name", "event_offset", "bank_id", "volume", "channel_priority",
+                    "player_priority", "player_id")
+            row += (asset["event_data_length"], [tuple(child[key] for key in keys) for child in asset["sequences"]])
+        elif asset["kind"] == "SWAR":
+            keys = ("encoding", "loop", "sample_rate", "timer", "loop_start_words", "non_loop_length_words")
+            row += ([tuple(wave[key] for key in keys) for wave in asset["waves"]],)
         actual.append(row)
     if actual != rows:
         raise AssertionError(f"Catalog does not match ndspy for {path.name}")
+
+    expected_metadata = []
+    for kind, records in (("PLAYER", archive.sequencePlayers), ("GROUP", archive.groups),
+                          ("STREAM_PLAYER", archive.streamPlayers)):
+        for index, (name, value) in enumerate(records):
+            if value is None:
+                continue
+            row = {"kind": kind, "index": index, "source_name": name,
+                   "display_name": name or f"{kind}_{index:04}"}
+            if kind == "PLAYER":
+                row.update(max_sequences=value.maxSequences, heap_size=value.heapSize,
+                           channel_mask=sum(1 << channel for channel in value.channels))
+            elif kind == "GROUP":
+                row["members"] = [dict(zip(("type", "options", "id"), member.save())) for member in value]
+            else:
+                row["channels"] = value.channels
+            expected_metadata.append(row)
+    if catalog["metadata"] != expected_metadata:
+        raise AssertionError(f"INFO metadata does not match ndspy for {path.name}")
 
 
 class CatalogTest(unittest.TestCase):
@@ -188,9 +275,81 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(second["bank_id"], 9)
         self.assertEqual(catalog["assets"][2]["wave_archive_ids"], [2, 0, None, 8])
         self.assertEqual(catalog["diagnostics"], [
-            {"code": "unsupported_table", "table": "PLAYER"},
             {"code": "dangling_bank", "table": "SSEQ", "index": 1, "reference": 9},
             {"code": "dangling_wave_archive", "table": "SBNK", "index": 1, "slot": 3, "reference": 8},
+        ])
+        self.assertEqual(catalog["metadata"], [
+            {"kind": "PLAYER", "index": 0, "source_name": None, "display_name": "PLAYER_0000",
+             "max_sequences": 0, "channel_mask": 0, "heap_size": 0}
+        ])
+
+    def test_nested_layout(self):
+        for named in (True, False):
+            with self.subTest(named=named):
+                data = nested_fixture(named)
+                catalog = self.read_catalog(data)
+                bank, swar, ssar = catalog["assets"]
+                self.assertEqual(bank["wave_archive_ids"], [1, None, None, None])
+                self.assertEqual((swar["kind"], swar["index"], swar["file_id"]), ("SWAR", 1, 0))
+                self.assertEqual((ssar["kind"], ssar["index"], ssar["file_id"]), ("SSAR", 1, 2))
+                self.assertEqual(ssar["display_name"], "Effects" if named else "SSAR_0001")
+                self.assertEqual(ssar["event_data_length"], 2)
+                self.assertEqual(ssar["event_data_offset"], ssar["file_offset"] + 80)
+                self.assertEqual([s["event_offset"] for s in ssar["sequences"]], [1, None, 0, 1])
+                self.assertEqual([s["bank_id"] for s in ssar["sequences"]], [0, None, 0, 0])
+                self.assertEqual([s["display_name"] for s in ssar["sequences"]],
+                                 ["Hit" if named else "SFX_0000", "SFX_0001", "SFX_0002", "SFX_0003"])
+                self.assertEqual([(w["index"], w["display_name"], w["file_offset"] - swar["file_offset"],
+                                   w["file_length"], w["loop"]) for w in swar["waves"]],
+                                 [(0, "SWAV_0000", 68, 16, False), (1, "SWAV_0001", 84, 24, True)])
+                player, group, streamer = catalog["metadata"]
+                self.assertEqual((player["index"], player["max_sequences"], player["channel_mask"],
+                                  player["heap_size"]), (2, 4, 0x8001, 256))
+                self.assertEqual(group["members"], [
+                    {"type": 3, "options": 8, "id": 1}, {"type": 1, "options": 6, "id": 0}
+                ])
+                self.assertEqual(streamer["channels"], [5, 3])
+                self.assertEqual(catalog["diagnostics"], [])
+                if os.getenv("DS_STUDIO_COMPARE_NDSPY"):
+                    compare_with_ndspy(self.path, catalog)
+
+    def test_nested_diagnostics_and_bounds(self):
+        data = nested_fixture()
+        info, _, fat = struct.unpack_from("<III", data, 24)
+        swar = struct.unpack_from("<I", data, fat + 12)[0]
+        ssar = struct.unpack_from("<I", data, fat + 44)[0]
+        group_table = info + struct.unpack_from("<I", data, info + 28)[0]
+        group = info + struct.unpack_from("<I", data, group_table + 4)[0]
+        stream_table = info + struct.unpack_from("<I", data, info + 32)[0]
+        stream_player = info + struct.unpack_from("<I", data, stream_table + 4)[0]
+        symb, symb_size = struct.unpack_from("<II", data, 16)
+        ssar_symbols = symb + struct.unpack_from("<I", data, symb + 12)[0]
+        cases = [
+            (ssar + 28, 0xFFFFFFFF, "invalid_payload"),
+            (ssar + 32, 2, "invalid_payload"),
+            (ssar_symbols + 16, symb_size, "invalid_table"),
+            (swar + 60, 64, "invalid_payload"),
+            (swar + 64, 0xFFFFFFFF, "invalid_payload"),
+            (swar + 76, 0xFFFFFFFF, "invalid_payload"),
+            (group, 3, "invalid_record"),
+            (stream_player, 17, "invalid_record"),
+        ]
+        for offset, value, code in cases:
+            with self.subTest(offset=offset):
+                broken = bytearray(data)
+                struct.pack_into("<I", broken, offset, value)
+                self.path.write_bytes(broken)
+                self.assert_error(code)
+
+        modified = bytearray(data)
+        modified[swar + 68] = 99
+        modified[group + 4] = 240
+        struct.pack_into("<H", modified, ssar + 36, 2)
+        catalog = self.read_catalog(modified)
+        self.assertEqual(catalog["diagnostics"], [
+            {"code": "unknown_wave_encoding", "table": "SWAR", "index": 1, "slot": 0, "reference": 99},
+            {"code": "unknown_group_member_type", "table": "GROUP", "index": 0, "slot": 0, "reference": 240},
+            {"code": "dangling_bank", "table": "SSAR", "index": 1, "slot": 0, "reference": 2},
         ])
 
     def test_malformed(self):
