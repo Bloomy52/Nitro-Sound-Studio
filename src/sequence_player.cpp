@@ -153,6 +153,10 @@ unsigned midi_value(unsigned value) {
     return std::min(value, 127u);
 }
 
+int signed_word(unsigned value) {
+    return value < 0x8000 ? static_cast<int>(value) : static_cast<int>(value) - 0x10000;
+}
+
 int signed_byte(unsigned value) {
     return value < 128 ? static_cast<int>(value) : static_cast<int>(value) - 256;
 }
@@ -193,6 +197,13 @@ struct SequencePlayer::Impl {
     std::array<std::uint64_t, track_count> ended{};
     std::array<std::int16_t, 32> variables{};
     std::array<bool, track_count> condition{};
+    // Random commands use a fixed seed so every play and export of a sequence makes the same choices.
+    std::uint32_t random_state = 0x2f6e2b1u;
+    // A 0xa0/0xa1 prefix supplies the final parameter of the command it wraps.
+    bool override_active = false;
+    std::size_t override_pc = 0;
+    std::size_t override_end = 0;
+    unsigned override_value = 0;
     std::array<std::optional<ExportLoop>, track_count> repeats{};
     bool ambiguous_repeat = false;
     std::optional<std::uint64_t> first_repeat_tick;
@@ -231,7 +242,20 @@ struct SequencePlayer::Impl {
         status.stop_track = id;
     }
 
+    int random_between(int low, int high) noexcept {
+        if (high < low) std::swap(low, high);
+        random_state = random_state * 1664525u + 1013904223u;
+        const auto span = static_cast<std::uint32_t>(high - low) + 1u;
+        return low + static_cast<int>((random_state >> 8) % span);
+    }
+
     bool read_value(Track& track, unsigned count, unsigned& value) noexcept {
+        if (override_active && track.pc == override_pc) {
+            track.pc = override_end;
+            value = count >= 4 ? override_value : override_value & ((1u << (8 * count)) - 1);
+            override_active = false;
+            return true;
+        }
         if (count > input.commands.size() - track.pc) return false;
         value = 0;
         for (unsigned shift = 0; count != 0; --count, shift += 8) {
@@ -241,6 +265,12 @@ struct SequencePlayer::Impl {
     }
 
     bool read_vlq(Track& track, unsigned& value) noexcept {
+        if (override_active && track.pc == override_pc) {
+            track.pc = override_end;
+            value = static_cast<int>(override_value) < 0 ? 0 : override_value & 0x0fffffff;
+            override_active = false;
+            return true;
+        }
         value = 0;
         for (unsigned i = 0; i < 4; ++i) {
             unsigned byte = 0;
@@ -427,6 +457,16 @@ struct SequencePlayer::Impl {
         return true;
     }
 
+    // Bytes of a command before its final parameter, or -1 if a prefix cannot wrap it.
+    static int bytes_before_last_parameter(unsigned opcode) noexcept {
+        if (opcode < 0x80 || opcode == 0x93 || (opcode >= 0xb0 && opcode <= 0xbd)) return 1;
+        if (opcode == 0x80 || opcode == 0x81 || opcode == 0x94 || opcode == 0x95 || opcode == 0xd4
+            || opcode == 0xfe || (opcode >= 0xc0 && opcode <= 0xd7) || (opcode >= 0xe0 && opcode <= 0xe3)) {
+            return 0;
+        }
+        return -1;
+    }
+
     // Advances past a whole command whose opcode was already read. Returns false if it is truncated or unknown.
     bool skip_command(Track& track, unsigned opcode) noexcept {
         unsigned ignored = 0;
@@ -435,13 +475,18 @@ struct SequencePlayer::Impl {
         if (opcode == 0x93) return skip_bytes(track, 4);
         if (opcode == 0x94 || opcode == 0x95) return skip_bytes(track, 3);
         if (opcode == 0xd4 || (opcode >= 0xc0 && opcode <= 0xd7)) return skip_bytes(track, 1);
+        if (opcode == 0xa0 || opcode == 0xa1) {
+            unsigned wrapped = 0;
+            const auto fixed = read_value(track, 1, wrapped) ? bytes_before_last_parameter(wrapped) : -1;
+            return fixed >= 0 && skip_bytes(track, static_cast<std::size_t>(fixed) + (opcode == 0xa0 ? 4 : 1));
+        }
         if (opcode == 0xfc || opcode == 0xfd || opcode == 0xff) return true;
         if (opcode == 0xfe || (opcode >= 0xe0 && opcode <= 0xe3)) return skip_bytes(track, 2);
         if (opcode >= 0xb0 && opcode <= 0xbd) return skip_bytes(track, 3);
         return false;
     }
 
-    // Variable arithmetic and comparisons. Random forms are not deterministic and stop playback.
+    // Variable arithmetic, comparisons and seeded random.
     bool variable_command(unsigned id, unsigned opcode, std::size_t address) noexcept {
         auto& track = tracks[id];
         unsigned index = 0;
@@ -449,13 +494,18 @@ struct SequencePlayer::Impl {
         if (!read_value(track, 1, index) || !read_value(track, 2, raw) || index >= variables.size()) {
             return false;
         }
-        if (opcode == 0xb6 || opcode == 0xb7) {
+        if (opcode == 0xb7) {
             ++status.unsupported[opcode];
             stop(PlaybackState::unsupported_opcode, id, address);
             return true;
         }
         const int value = raw < 0x8000 ? static_cast<int>(raw) : static_cast<int>(raw) - 0x10000;
         const int current = variables[index];
+        if (opcode == 0xb6) {
+            variables[index] = static_cast<std::int16_t>(value < 0 ? random_between(value, 0)
+                                                                   : random_between(0, value));
+            return true;
+        }
         int result = current;
         switch (opcode) {
         case 0xb0: result = value; break;
@@ -536,10 +586,38 @@ struct SequencePlayer::Impl {
             break;
         }
 
+        if (opcode == 0xa0 || opcode == 0xa1) {
+            unsigned wrapped = 0;
+            if (!read_value(track, 1, wrapped)) return false;
+            const auto fixed = bytes_before_last_parameter(wrapped);
+            const std::size_t tail = opcode == 0xa0 ? 4 : 1;
+            if (fixed < 0 || static_cast<std::size_t>(fixed) + tail > input.commands.size() - track.pc) {
+                return false;
+            }
+            override_pc = track.pc + static_cast<std::size_t>(fixed);
+            override_end = override_pc + tail;
+            const auto at = [&](std::size_t offset) {
+                return static_cast<unsigned>(input.commands[override_pc + offset]);
+            };
+            if (opcode == 0xa1) {
+                if (at(0) >= variables.size()) return false;
+                override_value = static_cast<unsigned>(static_cast<int>(variables[at(0)]));
+            } else {
+                override_value = static_cast<unsigned>(random_between(
+                    signed_word(at(0) | (at(1) << 8)), signed_word(at(2) | (at(3) << 8))));
+            }
+            // A randomized or variable jump cannot be reported as one fixed loop.
+            if (wrapped == 0x94 || wrapped == 0x95 || wrapped == 0xd4) ambiguous_repeat = true;
+            override_active = true;
+            const bool executed = execute(id, wrapped, address);
+            const bool consumed = !override_active;
+            override_active = false;
+            return executed && consumed;
+        }
         if (opcode == 0xa2) {
             unsigned next = 0;
             if (!read_value(track, 1, next)) return false;
-            if (next >= 0xa0 && next <= 0xa2) {
+            if (next == 0xa2) {
                 ++status.unsupported[next];
                 stop(PlaybackState::unsupported_opcode, id, address);
                 return true;

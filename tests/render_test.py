@@ -144,6 +144,36 @@ class RenderTest(unittest.TestCase):
                     frames = output.readframes(output.getnframes())
                 self.assertEqual(any(frames[:4 * 3000]), audible)
 
+    def render_frames(self, commands, name):
+        loop = struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 4) + bytes([64] * 16)
+        self.source.write_bytes(archive(commands, sample=loop))
+        path = self.directory / name
+        result = subprocess.run([str(CLI), "render", str(self.source), "0", str(path),
+                                 "--rate", "8000", "--max-seconds", "2"], capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return path.read_bytes()
+
+    def test_prefixes_supply_the_final_parameter(self):
+        note = bytes([60, 127, 12, 0xFF])
+        fixed = self.render_frames(bytes([0x80, 24]) + note, "fixed.wav")
+        # Variable 0 holds 24, then a rest takes its length from it.
+        variable = self.render_frames(bytes([0xB0, 0, 24, 0, 0xA1, 0x80, 0]) + note, "variable.wav")
+        # A random range with equal bounds is a fixed value.
+        ranged = self.render_frames(bytes([0xA0, 0x80, 24, 0, 24, 0]) + note, "ranged.wav")
+        # A velocity-style fixed parameter comes before the wrapped duration.
+        duration = self.render_frames(bytes([0xB0, 1, 12, 0, 0xA1, 60, 127, 1, 0xFF]), "duration.wav")
+        self.assertEqual(fixed, variable)
+        self.assertEqual(fixed, ranged)
+        self.assertEqual(duration, self.render_frames(bytes([60, 127, 12, 0xFF]), "plain.wav"))
+
+    def test_random_is_seeded_and_bounded(self):
+        # var0 = random in [0, 40]; the rest lasts that many ticks before a 12 tick note.
+        commands = bytes([0xB6, 0, 40, 0, 0xA1, 0x80, 0, 60, 127, 12, 0xFF])
+        first = self.render_frames(commands, "random-a.wav")
+        self.assertEqual(first, self.render_frames(commands, "random-b.wav"))
+        frames = (len(first) - 44) // 4
+        self.assertTrue(12 * 8000 // 96 - 50 <= frames <= 52 * 8000 // 96 + 50, frames)
+
     def test_unusable_wave_does_not_fail_the_bank(self):
         self.source.write_bytes(archive(bytes([60, 127, 12, 0xFF]), bad_loop=True))
         path = self.directory / "bad.wav"
@@ -171,8 +201,7 @@ class RenderTest(unittest.TestCase):
 
     def test_reports_errors_without_partial_output(self):
         cases = [
-            (bytes([60, 127, 12, 0xA0, 0xFF]), b"unsupported_opcode"),
-            (bytes([0xB6, 0, 5, 0]), b"unsupported_opcode"),
+            (bytes([60, 127, 12, 0xA3, 0xFF]), b"unsupported_opcode"),
             (bytes([0x94, 0xFF, 0, 0]), b"malformed_sequence"),
             (bytes([0x94, 0, 0, 0]), b"instruction_limit"),
         ]

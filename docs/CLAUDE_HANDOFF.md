@@ -53,6 +53,6 @@ The following are **not** GUI work unless separately authorized: SSEQ interprete
 ## Known issues and constraints (as of `fix/review-followups`)
 
 - `SequencePlayer` re-reads and parses the whole SDAT on construction; there is no shared archive handle yet. Do not replace or close an archive under a playing sequence.
-- Not implemented: random SSEQ commands (`0xa0`, `0xb6`), `0xa1`, volume/pan modulation, portamento, sweep pitch, seek, loop playback in the player, STRM.
+- Not implemented: game-accurate random choices (a fixed seed is used), volume/pan modulation, portamento, sweep pitch, seek, loop playback in the player, STRM.
 - Envelope and mixer are approximations; no reference-audio comparison or `sseq2mid -d` comparison has been run.
 - Windows/MSVC CI has not run yet.
