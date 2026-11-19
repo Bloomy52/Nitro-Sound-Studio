@@ -64,4 +64,7 @@ if(BUILD_TESTING)
   add_test(NAME audio_exports
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/export_test.py"
             "$<TARGET_FILE:ds-studio>")
+  add_test(NAME streams_rolls_playback
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/stream_roll_test.py"
+            "$<TARGET_FILE:ds-studio>")
 endif()
