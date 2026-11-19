@@ -83,6 +83,11 @@ struct Track {
     int transpose = 0;
     int bend = 0;
     unsigned bend_range = 2;
+    unsigned mod_depth = 0;
+    unsigned mod_speed = 16;
+    unsigned mod_range = 1;
+    unsigned mod_type = 0;
+    unsigned mod_delay = 0;
     std::array<unsigned, 4> envelope{255, 255, 255, 255};
     std::array<StackEntry, 3> stack{};
     std::size_t depth = 0;
@@ -107,6 +112,9 @@ struct Voice {
     double decay = 0;
     double release = 0;
     double release_step = 0;
+    double lfo_phase = 0;
+    double lfo_semitones = 0;
+    std::uint64_t born_tick = 0;
     std::uint64_t off_tick = unvisited;
     const detail::Sample* sample = nullptr;
     unsigned noise = 0x7fff;
@@ -244,7 +252,7 @@ struct SequencePlayer::Impl {
     void tune(Voice& voice) noexcept {
         const auto& track = tracks[voice.track];
         const double semitones = static_cast<int>(voice.key) - static_cast<int>(voice.root)
-            + track.bend * (track.bend_range / 128.0);
+            + track.bend * (track.bend_range / 128.0) + voice.lfo_semitones;
         const double base = voice.sample ? voice.sample->rate : 261.625565 * 8.0;
         // One source step cannot be faster than the DS sound timer clock.
         voice.step = std::min(base * std::exp2(semitones / 12.0), 16756991.0) / sample_rate;
@@ -326,6 +334,7 @@ struct SequencePlayer::Impl {
         voice->velocity = midi_value(velocity) / 127.0;
         voice->sample = found->sample ? &input.samples[*found->sample] : nullptr;
         voice->tied = track.tie;
+        voice->born_tick = status.ticks;
         if (duration != 0) voice->off_tick = status.ticks + duration;
 
         auto envelope = found->envelope;
@@ -494,6 +503,13 @@ struct SequencePlayer::Impl {
                 release_track(id);
                 track.tie = value != 0;
                 break;
+            case 0xca: track.mod_depth = midi_value(value); break;
+            case 0xcb: track.mod_speed = value; break;
+            case 0xcc:
+                track.mod_type = value;
+                if (value != 0) ++status.unsupported[opcode];
+                break;
+            case 0xcd: track.mod_range = value; break;
             case 0xd0: case 0xd1: case 0xd2: case 0xd3:
                 track.envelope[opcode - 0xd0] = midi_value(value);
                 break;
@@ -503,9 +519,12 @@ struct SequencePlayer::Impl {
                 break;
             default: ++status.unsupported[opcode]; break;
             }
+            // The trace has no LFO, so exports report modulation as unsupported.
+            if (trace && opcode >= 0xca && opcode <= 0xcd && opcode != 0xcc) ++status.unsupported[opcode];
         } else if (opcode == 0xe0 || opcode == 0xe3) {
             if (!read_value(track, 2, value)) return false;
-            ++status.unsupported[opcode];
+            if (opcode == 0xe0) track.mod_delay = value;
+            else ++status.unsupported[opcode];
         } else {
             ++status.unsupported[opcode];
             stop(PlaybackState::unsupported_opcode, id, address);
@@ -549,6 +568,22 @@ struct SequencePlayer::Impl {
         sequence_ended = std::none_of(tracks.begin(), tracks.end(),
             [](const Track& track) { return track.active; });
         if (first_repeat_tick) resolve_export_loop();
+    }
+
+    // Nitro updates its LFO every 5 ms with a 128-point sine; its period is 512 / speed updates.
+    void update_vibrato(Voice& voice, const Track& track) noexcept {
+        double semitones = 0;
+        if (track.mod_type == 0 && track.mod_depth != 0
+            && status.ticks >= voice.born_tick + track.mod_delay) {
+            voice.lfo_phase += track.mod_speed * (200.0 / 512.0) / sample_rate;
+            voice.lfo_phase -= std::floor(voice.lfo_phase);
+            semitones = std::sin(voice.lfo_phase * 6.283185307179586)
+                * track.mod_depth * track.mod_range / 64.0;
+        }
+        if (semitones != voice.lfo_semitones) {
+            voice.lfo_semitones = semitones;
+            tune(voice);
+        }
     }
 
     double oscillator(Voice& voice) noexcept {
@@ -606,6 +641,7 @@ struct SequencePlayer::Impl {
             if (voice.stage == Stage::off) continue;
             audible_voice = true;
             const auto& track = tracks[voice.track];
+            update_vibrato(voice, track);
             const double pan = std::clamp(static_cast<int>(track.pan + voice.pan) - 64, 0, 127) / 127.0;
             const double level = voice.velocity * voice.level * track.volume * track.expression
                 * master_volume * midi_value(input.volume) / (127.0 * 127.0 * 127.0 * 127.0);

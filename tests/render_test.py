@@ -107,6 +107,26 @@ class RenderTest(unittest.TestCase):
         self.assertNotEqual(sound, (0, 0))
         self.assertEqual(silence, (0, 0))
 
+    def test_vibrato_changes_pitch_and_respects_delay(self):
+        ramp = struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 4) + bytes(range(0, 128, 8))
+        note = bytes([60, 127, 48, 0xFF])
+        cases = {
+            "plain": note,
+            "vibrato": bytes([0xCA, 127, 0xCB, 40]) + note,
+            "delayed": bytes([0xCA, 127, 0xCB, 40, 0xE0, 0x03, 0xE8]) + note,
+        }
+        renders = {}
+        for name, commands in cases.items():
+            self.source.write_bytes(archive(commands, sample=ramp))
+            path = self.directory / (name + ".wav")
+            result = subprocess.run([str(CLI), "render", str(self.source), "0", str(path),
+                                     "--rate", "8000", "--max-seconds", "1"], capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn(b"0xca", result.stderr)
+            renders[name] = path.read_bytes()
+        self.assertNotEqual(renders["plain"], renders["vibrato"])
+        self.assertEqual(renders["plain"], renders["delayed"])
+
     def test_unusable_wave_does_not_fail_the_bank(self):
         self.source.write_bytes(archive(bytes([60, 127, 12, 0xFF]), bad_loop=True))
         path = self.directory / "bad.wav"
