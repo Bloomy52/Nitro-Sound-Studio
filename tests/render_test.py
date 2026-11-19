@@ -127,6 +127,23 @@ class RenderTest(unittest.TestCase):
         self.assertNotEqual(renders["plain"], renders["vibrato"])
         self.assertEqual(renders["plain"], renders["delayed"])
 
+    def test_variables_and_conditional_prefix(self):
+        loop = struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 4) + bytes([64] * 16)
+        prefix = bytes([0xB0, 0, 2, 0, 0xB1, 0, 3, 0])  # var0 = 2, then += 3
+        cases = [("equal", 5, True), ("different", 6, False)]
+        for name, compared, audible in cases:
+            with self.subTest(name=name):
+                commands = prefix + bytes([0xB8, 0, compared, 0, 0xA2, 60, 127, 48, 0x80, 48, 0xFF])
+                self.source.write_bytes(archive(commands, sample=loop))
+                path = self.directory / (name + ".wav")
+                result = subprocess.run([str(CLI), "render", str(self.source), "0", str(path),
+                                         "--rate", "8000", "--max-seconds", "1"],
+                                        capture_output=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with wave.open(str(path), "rb") as output:
+                    frames = output.readframes(output.getnframes())
+                self.assertEqual(any(frames[:4 * 3000]), audible)
+
     def test_unusable_wave_does_not_fail_the_bank(self):
         self.source.write_bytes(archive(bytes([60, 127, 12, 0xFF]), bad_loop=True))
         path = self.directory / "bad.wav"
@@ -154,7 +171,8 @@ class RenderTest(unittest.TestCase):
 
     def test_reports_errors_without_partial_output(self):
         cases = [
-            (bytes([60, 127, 12, 0xA2, 0xFF]), b"unsupported_opcode"),
+            (bytes([60, 127, 12, 0xA0, 0xFF]), b"unsupported_opcode"),
+            (bytes([0xB6, 0, 5, 0]), b"unsupported_opcode"),
             (bytes([0x94, 0xFF, 0, 0]), b"malformed_sequence"),
             (bytes([0x94, 0, 0, 0]), b"instruction_limit"),
         ]

@@ -191,6 +191,8 @@ struct SequencePlayer::Impl {
     std::array<bool, track_count> started{};
     std::array<std::uint64_t, track_count> generations{};
     std::array<std::uint64_t, track_count> ended{};
+    std::array<std::int16_t, 32> variables{};
+    std::array<bool, track_count> condition{};
     std::array<std::optional<ExportLoop>, track_count> repeats{};
     bool ambiguous_repeat = false;
     std::optional<std::uint64_t> first_repeat_tick;
@@ -419,6 +421,63 @@ struct SequencePlayer::Impl {
         return false;
     }
 
+    bool skip_bytes(Track& track, std::size_t count) noexcept {
+        if (count > input.commands.size() - track.pc) return false;
+        track.pc += count;
+        return true;
+    }
+
+    // Advances past a whole command whose opcode was already read. Returns false if it is truncated or unknown.
+    bool skip_command(Track& track, unsigned opcode) noexcept {
+        unsigned ignored = 0;
+        if (opcode < 0x80) return skip_bytes(track, 1) && read_vlq(track, ignored);
+        if (opcode == 0x80 || opcode == 0x81) return read_vlq(track, ignored);
+        if (opcode == 0x93) return skip_bytes(track, 4);
+        if (opcode == 0x94 || opcode == 0x95) return skip_bytes(track, 3);
+        if (opcode == 0xd4 || (opcode >= 0xc0 && opcode <= 0xd7)) return skip_bytes(track, 1);
+        if (opcode == 0xfc || opcode == 0xfd || opcode == 0xff) return true;
+        if (opcode == 0xfe || (opcode >= 0xe0 && opcode <= 0xe3)) return skip_bytes(track, 2);
+        if (opcode >= 0xb0 && opcode <= 0xbd) return skip_bytes(track, 3);
+        return false;
+    }
+
+    // Variable arithmetic and comparisons. Random forms are not deterministic and stop playback.
+    bool variable_command(unsigned id, unsigned opcode, std::size_t address) noexcept {
+        auto& track = tracks[id];
+        unsigned index = 0;
+        unsigned raw = 0;
+        if (!read_value(track, 1, index) || !read_value(track, 2, raw) || index >= variables.size()) {
+            return false;
+        }
+        if (opcode == 0xb6 || opcode == 0xb7) {
+            ++status.unsupported[opcode];
+            stop(PlaybackState::unsupported_opcode, id, address);
+            return true;
+        }
+        const int value = raw < 0x8000 ? static_cast<int>(raw) : static_cast<int>(raw) - 0x10000;
+        const int current = variables[index];
+        int result = current;
+        switch (opcode) {
+        case 0xb0: result = value; break;
+        case 0xb1: result = current + value; break;
+        case 0xb2: result = current - value; break;
+        case 0xb3: result = current * value; break;
+        case 0xb4: if (value != 0) result = current / value; break;
+        case 0xb5:
+            result = value >= 0 ? current * (1 << std::min(value, 15)) : current >> std::min(-value, 15);
+            break;
+        case 0xb8: condition[id] = current == value; return true;
+        case 0xb9: condition[id] = current >= value; return true;
+        case 0xba: condition[id] = current > value; return true;
+        case 0xbb: condition[id] = current <= value; return true;
+        case 0xbc: condition[id] = current < value; return true;
+        case 0xbd: condition[id] = current != value; return true;
+        default: break;
+        }
+        variables[index] = static_cast<std::int16_t>(static_cast<std::uint16_t>(result));
+        return true;
+    }
+
     bool execute(unsigned id, unsigned opcode, std::size_t address) noexcept {
         auto& track = tracks[id];
         unsigned value = 0;
@@ -476,6 +535,23 @@ struct SequencePlayer::Impl {
         default:
             break;
         }
+
+        if (opcode == 0xa2) {
+            unsigned next = 0;
+            if (!read_value(track, 1, next)) return false;
+            if (next >= 0xa0 && next <= 0xa2) {
+                ++status.unsupported[next];
+                stop(PlaybackState::unsupported_opcode, id, address);
+                return true;
+            }
+            if (!condition[id]) return skip_command(track, next);
+            // A state-dependent jump cannot be reported as one fixed loop.
+            if (next == 0x94 || next == 0x95 || next == 0xd4 || next == 0xfc || next == 0xfd) {
+                ambiguous_repeat = true;
+            }
+            return execute(id, next, address);
+        }
+        if (opcode >= 0xb0 && opcode <= 0xbd) return variable_command(id, opcode, address);
 
         if (opcode >= 0xc0 && opcode <= 0xd7) {
             if (!read_value(track, 1, value)) return false;
