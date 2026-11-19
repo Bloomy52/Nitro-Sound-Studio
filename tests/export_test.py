@@ -54,6 +54,18 @@ def read_midi(data):
     return messages
 
 
+def riff_chunks(data):
+    offset = 0
+    while offset < len(data):
+        tag, size = struct.unpack_from("<4sI", data, offset)
+        start = offset + 8
+        end = start + size
+        assert end <= len(data)
+        yield tag, data[start:end]
+        offset = end + (size & 1)
+    assert offset == len(data)
+
+
 class ExportTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -61,8 +73,8 @@ class ExportTest(unittest.TestCase):
         self.directory = Path(directory.name)
         self.source = self.directory / "sequence.sdat"
 
-    def invoke(self, command, commands, name, *options):
-        self.source.write_bytes(archive(commands))
+    def invoke(self, command, commands, name, *options, drum=False):
+        self.source.write_bytes(archive(commands, drum=drum))
         output = self.directory / name
         result = subprocess.run([str(CLI), command, str(self.source), "0", str(output), *options],
                                 capture_output=True, timeout=15)
@@ -90,6 +102,58 @@ class ExportTest(unittest.TestCase):
         events = read_midi(self.invoke("export-midi", commands, "finite.mid"))
         self.assertEqual([event[1] for event in events if event[2] == 0x90], [0, 12])
         self.assertFalse(any(s == 0xb0 and v[0] in (116, 117) for _, _, s, v in events))
+
+    def test_disagreeing_tracks_omit_loop_metadata(self):
+        # Track 0 repeats every 12 ticks. Track 1 starts alongside it and repeats every 24.
+        commands = bytes([0xfe, 3, 0, 0x93, 1, 15, 0, 0, 60, 127, 12, 0x94, 8, 0, 0,
+                          61, 127, 24, 0x94, 15, 0, 0])
+        events = read_midi(self.invoke("export-midi", commands, "conflict.mid"))
+        self.assertFalse(any(s & 0xf0 == 0xb0 and v[0] in (116, 117) for _, _, s, v in events))
+        wave = self.invoke("render", commands, "conflict.wav", "--rate", "8000", "--max-seconds", "1")
+        riff, = riff_chunks(wave)
+        self.assertEqual(riff[0], b"RIFF")
+        self.assertNotIn(b"smpl", dict(riff_chunks(riff[1][4:])))
+
+    def test_soundfont_links_samples_and_drum_preset(self):
+        commands = bytes([0x81, 2, 60, 127, 12, 61, 127, 12, 0xff])
+        result = self.invoke("export-sf2", commands, "bank.sf2", drum=True)
+        riff, = riff_chunks(result)
+        self.assertEqual((riff[0], riff[1][:4]), (b"RIFF", b"sfbk"))
+        lists = {}
+        for tag, data in riff_chunks(riff[1][4:]):
+            self.assertEqual(tag, b"LIST")
+            lists[data[:4]] = dict(riff_chunks(data[4:]))
+
+        tables = lists[b"pdta"]
+        self.assertEqual(list(tables), [b"phdr", b"pbag", b"pmod", b"pgen", b"inst",
+                                       b"ibag", b"imod", b"igen", b"shdr"])
+        presets = list(struct.iter_unpack("<20s3H3I", tables[b"phdr"]))
+        self.assertEqual([(row[1], row[2], row[3]) for row in presets[:-1]],
+                         [(0, 0, 0), (1, 0, 1), (2, 0, 2), (2, 128, 3)])
+        self.assertEqual(presets[-1][0][:3], b"EOP")
+        preset_gens = list(struct.iter_unpack("<HH", tables[b"pgen"]))
+        self.assertEqual(preset_gens, [(41, 0), (41, 1), (41, 2), (41, 2), (0, 0)])
+
+        instruments = list(struct.iter_unpack("<20sH", tables[b"inst"]))
+        self.assertEqual([row[1] for row in instruments], [0, 1, 2, 4])
+        bags = list(struct.iter_unpack("<HH", tables[b"ibag"]))
+        generators = list(struct.iter_unpack("<HH", tables[b"igen"]))
+        self.assertEqual([generators[a[0]] for a in bags[2:-1]],
+                         [(43, 60 | (60 << 8)), (43, 61 | (61 << 8))])
+        self.assertEqual([generators[b[0] - 1] for b in bags[1:]],
+                         [(53, 0), (53, 1), (53, 2), (53, 0)])
+        samples = list(struct.iter_unpack("<20s5IBbHH", tables[b"shdr"]))
+        self.assertEqual(len(samples), 4)
+        pcm = lists[b"sdta"][b"smpl"]
+        for _, start, end, loop_start, loop_end, _, _, _, _, kind in samples[:-1]:
+            self.assertEqual(kind, 1)
+            self.assertGreaterEqual(loop_start - start, 8)
+            self.assertGreaterEqual(loop_end - loop_start, 32)
+            self.assertGreaterEqual(end - loop_end, 8)
+            self.assertEqual(pcm[2 * end:2 * (end + 46)], bytes(92))
+        self.assertEqual(samples[0][5], 8000)
+        midi = read_midi(self.invoke("export-midi", commands, "drums.mid", drum=True))
+        self.assertEqual([event[3][0] for event in midi if event[2] == 0x99], [60, 61])
 
 
 if __name__ == "__main__":

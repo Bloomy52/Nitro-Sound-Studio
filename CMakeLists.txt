@@ -29,7 +29,7 @@ target_include_directories(ds_studio_core PUBLIC src)
 ds_studio_configure(ds_studio_core)
 
 add_executable(ds-studio main.cpp src/catalog_json.cpp src/audio_output.cpp src/render_wav.cpp
-  src/export_midi.cpp)
+  src/export_midi.cpp src/export_sf2.cpp)
 target_link_libraries(ds-studio PRIVATE ds_studio_core)
 ds_studio_configure(ds-studio)
 

@@ -1,5 +1,6 @@
 #include "catalog_json.h"
 #include "export_midi.h"
+#include "export_sf2.h"
 #include "render_wav.h"
 #include "sdat_catalog.h"
 
@@ -135,12 +136,25 @@ int run(int argc, Char* argv[]) {
             if (argc >= 5 && command == "export-midi") {
                 return midi(argc, argv);
             }
+            if (argc == 5 && command == "export-sf2") {
+                const auto report = ds_studio::export_sf2(argv[2], read_number(argv[3]), argv[4]);
+                std::cerr << "Exported " << report.presets << " presets, " << report.zones
+                          << " zones and " << report.samples << " samples\n";
+                if (report.skipped_zones) {
+                    std::cerr << "Missing or unsupported zones omitted: " << report.skipped_zones << '\n';
+                }
+                if (report.approximated_psg_zones) {
+                    std::cerr << "PSG or noise zones exported as samples: " << report.approximated_psg_zones << '\n';
+                }
+                return 0;
+            }
         }
         std::cerr << "Usage: ds-studio inspect <file.sdat> --json\n"
                      "       ds-studio render <file.sdat> <INFO index> <new.wav>"
                      " [--effect <SSAR entry>] [--rate <Hz>] [--max-seconds <seconds>]\n"
                      "       ds-studio export-midi <file.sdat> <INFO index> <new.mid>"
-                     " [--effect <SSAR entry>] [--max-ticks <ticks>] [--no-loop-markers]\n";
+                     " [--effect <SSAR entry>] [--max-ticks <ticks>] [--no-loop-markers]\n"
+                     "       ds-studio export-sf2 <file.sdat> <SBNK INFO index> <new.sf2>\n";
         return 2;
     } catch (const ds_studio::CatalogError& error) {
         std::cerr << ds_studio::error_name(error.code()) << ": " << error.what() << '\n';
