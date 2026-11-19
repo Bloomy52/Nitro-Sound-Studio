@@ -1,6 +1,6 @@
 # DS Studio — Project Starter Pack
 
-**Status:** Planning / pre-implementation  
+**Status:** CLI core implemented (catalog, sequence render, WAV/MIDI/SF2 export); GUI not started  
 **Prepared:** 2026-11-19  
 **Working name:** DS Studio (not final)  
 **Primary target:** Nintendo DS and DSi titles using Nintendo's Nitro Composer / NITRO-System SDAT audio formats

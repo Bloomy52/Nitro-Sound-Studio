@@ -367,7 +367,7 @@ void read_metadata(Catalog& catalog, const Reader& reader, const InfoRecords& in
             const auto pos = entry.offset;
             if (slot == 4) {
                 catalog.metadata.push_back({std::move(name),
-                    SequencePlayer{reader.u16(pos), reader.u16(pos + 2), reader.u32(pos + 4)}});
+                    SequencePlayerInfo{reader.u16(pos), reader.u16(pos + 2), reader.u32(pos + 4)}});
             } else if (slot == 5) {
                 const auto count = reader.u32(pos);
                 if (count > (entry.size - 4) / 8) {

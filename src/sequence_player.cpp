@@ -83,6 +83,11 @@ struct Track {
     int transpose = 0;
     int bend = 0;
     unsigned bend_range = 2;
+    unsigned mod_depth = 0;
+    unsigned mod_speed = 16;
+    unsigned mod_range = 1;
+    unsigned mod_type = 0;
+    unsigned mod_delay = 0;
     std::array<unsigned, 4> envelope{255, 255, 255, 255};
     std::array<StackEntry, 3> stack{};
     std::size_t depth = 0;
@@ -107,6 +112,9 @@ struct Voice {
     double decay = 0;
     double release = 0;
     double release_step = 0;
+    double lfo_phase = 0;
+    double lfo_semitones = 0;
+    std::uint64_t born_tick = 0;
     std::uint64_t off_tick = unvisited;
     const detail::Sample* sample = nullptr;
     unsigned noise = 0x7fff;
@@ -143,6 +151,10 @@ struct Voice {
 
 unsigned midi_value(unsigned value) {
     return std::min(value, 127u);
+}
+
+int signed_word(unsigned value) {
+    return value < 0x8000 ? static_cast<int>(value) : static_cast<int>(value) - 0x10000;
 }
 
 int signed_byte(unsigned value) {
@@ -183,8 +195,18 @@ struct SequencePlayer::Impl {
     std::array<bool, track_count> started{};
     std::array<std::uint64_t, track_count> generations{};
     std::array<std::uint64_t, track_count> ended{};
+    std::array<std::int16_t, 32> variables{};
+    std::array<bool, track_count> condition{};
+    // Random commands use a fixed seed so every play and export of a sequence makes the same choices.
+    std::uint32_t random_state = 0x2f6e2b1u;
+    // A 0xa0/0xa1 prefix supplies the final parameter of the command it wraps.
+    bool override_active = false;
+    std::size_t override_pc = 0;
+    std::size_t override_end = 0;
+    unsigned override_value = 0;
     std::array<std::optional<ExportLoop>, track_count> repeats{};
     bool ambiguous_repeat = false;
+    bool conditional_flow = false;
     std::optional<std::uint64_t> first_repeat_tick;
     std::vector<detail::SequenceEvent>* trace = nullptr;
 
@@ -221,7 +243,20 @@ struct SequencePlayer::Impl {
         status.stop_track = id;
     }
 
+    int random_between(int low, int high) noexcept {
+        if (high < low) std::swap(low, high);
+        random_state = random_state * 1664525u + 1013904223u;
+        const auto span = static_cast<std::uint32_t>(high - low) + 1u;
+        return low + static_cast<int>((random_state >> 8) % span);
+    }
+
     bool read_value(Track& track, unsigned count, unsigned& value) noexcept {
+        if (override_active && track.pc == override_pc) {
+            track.pc = override_end;
+            value = count >= 4 ? override_value : override_value & ((1u << (8 * count)) - 1);
+            override_active = false;
+            return true;
+        }
         if (count > input.commands.size() - track.pc) return false;
         value = 0;
         for (unsigned shift = 0; count != 0; --count, shift += 8) {
@@ -231,6 +266,12 @@ struct SequencePlayer::Impl {
     }
 
     bool read_vlq(Track& track, unsigned& value) noexcept {
+        if (override_active && track.pc == override_pc) {
+            track.pc = override_end;
+            value = static_cast<int>(override_value) < 0 ? 0 : override_value & 0x0fffffff;
+            override_active = false;
+            return true;
+        }
         value = 0;
         for (unsigned i = 0; i < 4; ++i) {
             unsigned byte = 0;
@@ -244,7 +285,7 @@ struct SequencePlayer::Impl {
     void tune(Voice& voice) noexcept {
         const auto& track = tracks[voice.track];
         const double semitones = static_cast<int>(voice.key) - static_cast<int>(voice.root)
-            + track.bend * (track.bend_range / 128.0);
+            + track.bend * (track.bend_range / 128.0) + voice.lfo_semitones;
         const double base = voice.sample ? voice.sample->rate : 261.625565 * 8.0;
         // One source step cannot be faster than the DS sound timer clock.
         voice.step = std::min(base * std::exp2(semitones / 12.0), 16756991.0) / sample_rate;
@@ -290,6 +331,7 @@ struct SequencePlayer::Impl {
                 if (voice.stage != Stage::off && voice.track == id && voice.tied) {
                     voice.key = key;
                     voice.velocity = midi_value(velocity) / 127.0;
+                    voice.off_tick = duration != 0 ? status.ticks + duration : unvisited;
                     tune(voice);
                     return;
                 }
@@ -325,7 +367,8 @@ struct SequencePlayer::Impl {
         voice->velocity = midi_value(velocity) / 127.0;
         voice->sample = found->sample ? &input.samples[*found->sample] : nullptr;
         voice->tied = track.tie;
-        if (!track.tie && duration != 0) voice->off_tick = status.ticks + duration;
+        voice->born_tick = status.ticks;
+        if (duration != 0) voice->off_tick = status.ticks + duration;
 
         auto envelope = found->envelope;
         for (std::size_t stage = 0; stage < envelope.size(); ++stage) {
@@ -339,6 +382,11 @@ struct SequencePlayer::Impl {
     }
 
     void repeat(unsigned id, std::size_t target, bool exportable) noexcept {
+        if (conditional_flow) {
+            // A state-dependent back edge may be finite, so it must neither end tracing nor define a loop.
+            ambiguous_repeat = true;
+            return;
+        }
         const auto* previous = visits.find(id, target);
         if (!previous || previous->generation != generations[id] || previous->tick >= status.ticks) return;
         if (!first_repeat_tick) first_repeat_tick = status.ticks;
@@ -409,6 +457,83 @@ struct SequencePlayer::Impl {
         return false;
     }
 
+    bool skip_bytes(Track& track, std::size_t count) noexcept {
+        if (count > input.commands.size() - track.pc) return false;
+        track.pc += count;
+        return true;
+    }
+
+    // Bytes of a command before its final parameter, or -1 if a prefix cannot wrap it.
+    static int bytes_before_last_parameter(unsigned opcode) noexcept {
+        if (opcode < 0x80 || opcode == 0x93 || (opcode >= 0xb0 && opcode <= 0xbd)) return 1;
+        if (opcode == 0x80 || opcode == 0x81 || opcode == 0x94 || opcode == 0x95 || opcode == 0xd4
+            || opcode == 0xfe || (opcode >= 0xc0 && opcode <= 0xd7) || (opcode >= 0xe0 && opcode <= 0xe3)) {
+            return 0;
+        }
+        return -1;
+    }
+
+    // Advances past a whole command whose opcode was already read. Returns false if it is truncated or unknown.
+    bool skip_command(Track& track, unsigned opcode) noexcept {
+        unsigned ignored = 0;
+        if (opcode < 0x80) return skip_bytes(track, 1) && read_vlq(track, ignored);
+        if (opcode == 0x80 || opcode == 0x81) return read_vlq(track, ignored);
+        if (opcode == 0x93) return skip_bytes(track, 4);
+        if (opcode == 0x94 || opcode == 0x95) return skip_bytes(track, 3);
+        if (opcode == 0xd4 || (opcode >= 0xc0 && opcode <= 0xd7)) return skip_bytes(track, 1);
+        if (opcode == 0xa0 || opcode == 0xa1) {
+            unsigned wrapped = 0;
+            const auto fixed = read_value(track, 1, wrapped) ? bytes_before_last_parameter(wrapped) : -1;
+            return fixed >= 0 && skip_bytes(track, static_cast<std::size_t>(fixed) + (opcode == 0xa0 ? 4 : 1));
+        }
+        if (opcode == 0xfc || opcode == 0xfd || opcode == 0xff) return true;
+        if (opcode == 0xfe || (opcode >= 0xe0 && opcode <= 0xe3)) return skip_bytes(track, 2);
+        if (opcode >= 0xb0 && opcode <= 0xbd) return skip_bytes(track, 3);
+        return false;
+    }
+
+    // Variable arithmetic, comparisons and seeded random.
+    bool variable_command(unsigned id, unsigned opcode, std::size_t address) noexcept {
+        auto& track = tracks[id];
+        unsigned index = 0;
+        unsigned raw = 0;
+        if (!read_value(track, 1, index) || !read_value(track, 2, raw) || index >= variables.size()) {
+            return false;
+        }
+        if (opcode == 0xb7) {
+            ++status.unsupported[opcode];
+            stop(PlaybackState::unsupported_opcode, id, address);
+            return true;
+        }
+        const int value = raw < 0x8000 ? static_cast<int>(raw) : static_cast<int>(raw) - 0x10000;
+        const int current = variables[index];
+        if (opcode == 0xb6) {
+            variables[index] = static_cast<std::int16_t>(value < 0 ? random_between(value, 0)
+                                                                   : random_between(0, value));
+            return true;
+        }
+        int result = current;
+        switch (opcode) {
+        case 0xb0: result = value; break;
+        case 0xb1: result = current + value; break;
+        case 0xb2: result = current - value; break;
+        case 0xb3: result = current * value; break;
+        case 0xb4: if (value != 0) result = current / value; break;
+        case 0xb5:
+            result = value >= 0 ? current * (1 << std::min(value, 15)) : current >> std::min(-value, 15);
+            break;
+        case 0xb8: condition[id] = current == value; return true;
+        case 0xb9: condition[id] = current >= value; return true;
+        case 0xba: condition[id] = current > value; return true;
+        case 0xbb: condition[id] = current <= value; return true;
+        case 0xbc: condition[id] = current < value; return true;
+        case 0xbd: condition[id] = current != value; return true;
+        default: break;
+        }
+        variables[index] = static_cast<std::int16_t>(static_cast<std::uint16_t>(result));
+        return true;
+    }
+
     bool execute(unsigned id, unsigned opcode, std::size_t address) noexcept {
         auto& track = tracks[id];
         unsigned value = 0;
@@ -467,6 +592,56 @@ struct SequencePlayer::Impl {
             break;
         }
 
+        if (opcode == 0xa0 || opcode == 0xa1) {
+            unsigned wrapped = 0;
+            if (!read_value(track, 1, wrapped)) return false;
+            const auto fixed = bytes_before_last_parameter(wrapped);
+            const std::size_t tail = opcode == 0xa0 ? 4 : 1;
+            if (fixed < 0 || static_cast<std::size_t>(fixed) + tail > input.commands.size() - track.pc) {
+                return false;
+            }
+            override_pc = track.pc + static_cast<std::size_t>(fixed);
+            override_end = override_pc + tail;
+            const auto at = [&](std::size_t offset) {
+                return static_cast<unsigned>(input.commands[override_pc + offset]);
+            };
+            if (opcode == 0xa1) {
+                if (at(0) >= variables.size()) return false;
+                override_value = static_cast<unsigned>(static_cast<int>(variables[at(0)]));
+            } else {
+                override_value = static_cast<unsigned>(random_between(
+                    signed_word(at(0) | (at(1) << 8)), signed_word(at(2) | (at(3) << 8))));
+            }
+            // A randomized or variable jump cannot be reported as one fixed loop.
+            if (wrapped == 0x94 || wrapped == 0x95 || wrapped == 0xd4) ambiguous_repeat = true;
+            override_active = true;
+            conditional_flow = true;
+            const bool executed = execute(id, wrapped, address);
+            conditional_flow = false;
+            const bool consumed = !override_active;
+            override_active = false;
+            return executed && consumed;
+        }
+        if (opcode == 0xa2) {
+            unsigned next = 0;
+            if (!read_value(track, 1, next)) return false;
+            if (next == 0xa2) {
+                ++status.unsupported[next];
+                stop(PlaybackState::unsupported_opcode, id, address);
+                return true;
+            }
+            if (!condition[id]) return skip_command(track, next);
+            // A state-dependent jump cannot be reported as one fixed loop.
+            if (next == 0x94 || next == 0x95 || next == 0xd4 || next == 0xfc || next == 0xfd) {
+                ambiguous_repeat = true;
+            }
+            conditional_flow = true;
+            const bool executed = execute(id, next, address);
+            conditional_flow = false;
+            return executed;
+        }
+        if (opcode >= 0xb0 && opcode <= 0xbd) return variable_command(id, opcode, address);
+
         if (opcode >= 0xc0 && opcode <= 0xd7) {
             if (!read_value(track, 1, value)) return false;
             switch (opcode) {
@@ -493,6 +668,13 @@ struct SequencePlayer::Impl {
                 release_track(id);
                 track.tie = value != 0;
                 break;
+            case 0xca: track.mod_depth = midi_value(value); break;
+            case 0xcb: track.mod_speed = value; break;
+            case 0xcc:
+                track.mod_type = value;
+                if (value != 0) ++status.unsupported[opcode];
+                break;
+            case 0xcd: track.mod_range = value; break;
             case 0xd0: case 0xd1: case 0xd2: case 0xd3:
                 track.envelope[opcode - 0xd0] = midi_value(value);
                 break;
@@ -502,9 +684,12 @@ struct SequencePlayer::Impl {
                 break;
             default: ++status.unsupported[opcode]; break;
             }
+            // The trace has no LFO, so exports report modulation as unsupported.
+            if (trace && opcode >= 0xca && opcode <= 0xcd && opcode != 0xcc) ++status.unsupported[opcode];
         } else if (opcode == 0xe0 || opcode == 0xe3) {
             if (!read_value(track, 2, value)) return false;
-            ++status.unsupported[opcode];
+            if (opcode == 0xe0) track.mod_delay = value;
+            else ++status.unsupported[opcode];
         } else {
             ++status.unsupported[opcode];
             stop(PlaybackState::unsupported_opcode, id, address);
@@ -514,12 +699,18 @@ struct SequencePlayer::Impl {
 
     void tick() noexcept {
         constexpr unsigned instruction_budget = 4096;
-        if (status.ticks != 0) {
+        // A tied voice waits for the commands at this tick, since a continuation re-pitches it.
+        const auto release_due = [this](bool tied) {
+            if (status.ticks == 0) return;
             for (auto& voice : voices) {
-                if (voice.off_tick <= status.ticks) voice.begin_release();
+                if (voice.tied == tied && voice.off_tick <= status.ticks) voice.begin_release();
             }
+        };
+        release_due(false);
+        if (sequence_ended) {
+            release_due(true);
+            return;
         }
-        if (sequence_ended) return;
         unsigned remaining = instruction_budget;
         for (unsigned id = 0; id < tracks.size(); ++id) {
             auto& track = tracks[id];
@@ -547,7 +738,24 @@ struct SequencePlayer::Impl {
         }
         sequence_ended = std::none_of(tracks.begin(), tracks.end(),
             [](const Track& track) { return track.active; });
+        release_due(true);
         if (first_repeat_tick) resolve_export_loop();
+    }
+
+    // Nitro updates its LFO every 5 ms with a 128-point sine; its period is 512 / speed updates.
+    void update_vibrato(Voice& voice, const Track& track) noexcept {
+        double semitones = 0;
+        if (track.mod_type == 0 && track.mod_depth != 0
+            && status.ticks >= voice.born_tick + track.mod_delay) {
+            voice.lfo_phase += track.mod_speed * (200.0 / 512.0) / sample_rate;
+            voice.lfo_phase -= std::floor(voice.lfo_phase);
+            semitones = std::sin(voice.lfo_phase * 6.283185307179586)
+                * track.mod_depth * track.mod_range / 64.0;
+        }
+        if (semitones != voice.lfo_semitones) {
+            voice.lfo_semitones = semitones;
+            tune(voice);
+        }
     }
 
     double oscillator(Voice& voice) noexcept {
@@ -605,6 +813,7 @@ struct SequencePlayer::Impl {
             if (voice.stage == Stage::off) continue;
             audible_voice = true;
             const auto& track = tracks[voice.track];
+            update_vibrato(voice, track);
             const double pan = std::clamp(static_cast<int>(track.pan + voice.pan) - 64, 0, 127) / 127.0;
             const double level = voice.velocity * voice.level * track.volume * track.expression
                 * master_volume * midi_value(input.volume) / (127.0 * 127.0 * 127.0 * 127.0);

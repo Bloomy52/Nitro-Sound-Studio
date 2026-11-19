@@ -85,7 +85,7 @@ void write_waves(std::ostream& output, const Asset& asset) {
 }
 
 void write_metadata(std::ostream& output, const Metadata& metadata) {
-    const auto* sequence_player = std::get_if<SequencePlayer>(&metadata.value);
+    const auto* sequence_player = std::get_if<SequencePlayerInfo>(&metadata.value);
     const auto* group = std::get_if<std::vector<GroupMember>>(&metadata.value);
     output << "{\"kind\":";
     json_string(output, sequence_player ? "PLAYER" : group ? "GROUP" : "STREAM_PLAYER");

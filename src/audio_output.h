@@ -19,7 +19,7 @@ public:
     void commit();
 
 private:
-    const std::filesystem::path& path_;
+    std::filesystem::path path_;
     std::FILE* file_ = nullptr;
     bool complete_ = false;
 };

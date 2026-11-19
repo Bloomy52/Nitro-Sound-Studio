@@ -10,7 +10,7 @@ import wave
 from catalog_test import CLI, assemble_archive, block, nitro_file, record_section
 
 
-def archive(commands, drum=False):
+def archive(commands, drum=False, bad_loop=False, sample=None):
     # Three single-zone instruments use PCM, square wave, and noise respectively.
     envelope = (60, 127, 127, 127, 127, 64)
     pcm = struct.pack("<HH6B", 0, 0, *envelope)
@@ -20,7 +20,9 @@ def archive(commands, drum=False):
     pointers = b"".join(struct.pack("<BHx", kind, 72 + i * 10)
                         for i, kind in enumerate((1, 2, 16 if drum else 3)))
     bank = nitro_file(b"SBNK", block(b"DATA", bytes(32) + struct.pack("<I", 3) + pointers + zones))
-    sample = struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 1) + bytes([64, 64, 64, 64])
+    # A bad loop starts at the end of the decoded data.
+    sample = sample or (struct.pack("<BBHHHI", 0, 1, 8000, 2094, 1, 0) if bad_loop
+              else struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 1)) + bytes([64, 64, 64, 64])
     swar = nitro_file(b"SWAR", block(b"DATA", bytes(32) + struct.pack("<II", 1, 64) + sample))
     sequence = nitro_file(b"SSEQ", block(b"DATA", struct.pack("<I", 28) + commands))
     info = record_section(b"INFO", [
@@ -67,6 +69,132 @@ class RenderTest(unittest.TestCase):
                     self.assertEqual(output.getnframes(), expected_frames)
                     self.assertTrue(any(output.readframes(expected_frames)))
 
+    def test_sample_encodings_decode_to_the_same_level(self):
+        # A constant 0.5 level: PCM8 64, PCM16 0x4000, and ADPCM with zero deltas from predictor 0x4000.
+        samples = {
+            "pcm8": struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 4) + bytes([64] * 16),
+            "pcm16": struct.pack("<BBHHHI", 1, 1, 8000, 2094, 0, 4) + struct.pack("<8h", *[0x4000] * 8),
+            "adpcm": struct.pack("<BBHHHI", 2, 1, 8000, 2094, 1, 3) + struct.pack("<HH", 0x4000, 0) + bytes(12),
+        }
+        renders = {}
+        for name, sample in samples.items():
+            self.source.write_bytes(archive(bytes([60, 127, 48, 0xFF]), sample=sample))
+            path = self.directory / (name + ".wav")
+            result = subprocess.run([str(CLI), "render", str(self.source), "0", str(path),
+                                     "--rate", "8000", "--max-seconds", "1"], capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with wave.open(str(path), "rb") as output:
+                frames = output.readframes(output.getnframes())
+            middle = struct.unpack_from("<2h", frames, 4 * 2000)
+            self.assertTrue(1900 < middle[0] < 2200, (name, middle))
+            renders[name] = frames
+        self.assertEqual(renders["pcm8"], renders["pcm16"])
+        self.assertEqual(renders["pcm8"], renders["adpcm"])
+
+    def test_tied_notes_release_when_their_length_ends(self):
+        loop = struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 4) + bytes([64] * 16)
+        # Tie on, two legato notes of 12 ticks, then a 48 tick rest before the track ends.
+        commands = bytes([0xC8, 1, 60, 127, 12, 62, 127, 12, 0x80, 48, 0xFF])
+        self.source.write_bytes(archive(commands, sample=loop))
+        path = self.directory / "tie.wav"
+        result = subprocess.run([str(CLI), "render", str(self.source), "0", str(path),
+                                 "--rate", "8000", "--max-seconds", "1"], capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with wave.open(str(path), "rb") as output:
+            frames = output.readframes(output.getnframes())
+        sound = struct.unpack_from("<2h", frames, 4 * 1000)
+        silence = struct.unpack_from("<2h", frames, 4 * 4800)
+        self.assertNotEqual(sound, (0, 0))
+        self.assertEqual(silence, (0, 0))
+
+    def test_adjacent_tied_notes_match_one_long_note(self):
+        loop = struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 4) + bytes([64] * 16)
+        frames = []
+        for name, commands in (("split", bytes([0xD0, 40, 0xC8, 1, 60, 127, 12, 60, 127, 12, 0xFF])),
+                               ("whole", bytes([0xD0, 40, 0xC8, 1, 60, 127, 24, 0xFF]))):
+            self.source.write_bytes(archive(commands, sample=loop))
+            path = self.directory / (name + ".wav")
+            result = subprocess.run([str(CLI), "render", str(self.source), "0", str(path),
+                                     "--rate", "8000", "--max-seconds", "1"], capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            frames.append(path.read_bytes())
+        self.assertEqual(frames[0], frames[1])
+
+    def test_vibrato_changes_pitch_and_respects_delay(self):
+        ramp = struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 4) + bytes(range(0, 128, 8))
+        note = bytes([60, 127, 48, 0xFF])
+        cases = {
+            "plain": note,
+            "vibrato": bytes([0xCA, 127, 0xCB, 40]) + note,
+            "delayed": bytes([0xCA, 127, 0xCB, 40, 0xE0, 0x03, 0xE8]) + note,
+        }
+        renders = {}
+        for name, commands in cases.items():
+            self.source.write_bytes(archive(commands, sample=ramp))
+            path = self.directory / (name + ".wav")
+            result = subprocess.run([str(CLI), "render", str(self.source), "0", str(path),
+                                     "--rate", "8000", "--max-seconds", "1"], capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn(b"0xca", result.stderr)
+            renders[name] = path.read_bytes()
+        self.assertNotEqual(renders["plain"], renders["vibrato"])
+        self.assertEqual(renders["plain"], renders["delayed"])
+
+    def test_variables_and_conditional_prefix(self):
+        loop = struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 4) + bytes([64] * 16)
+        prefix = bytes([0xB0, 0, 2, 0, 0xB1, 0, 3, 0])  # var0 = 2, then += 3
+        cases = [("equal", 5, True), ("different", 6, False)]
+        for name, compared, audible in cases:
+            with self.subTest(name=name):
+                commands = prefix + bytes([0xB8, 0, compared, 0, 0xA2, 60, 127, 48, 0x80, 48, 0xFF])
+                self.source.write_bytes(archive(commands, sample=loop))
+                path = self.directory / (name + ".wav")
+                result = subprocess.run([str(CLI), "render", str(self.source), "0", str(path),
+                                         "--rate", "8000", "--max-seconds", "1"],
+                                        capture_output=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                with wave.open(str(path), "rb") as output:
+                    frames = output.readframes(output.getnframes())
+                self.assertEqual(any(frames[:4 * 3000]), audible)
+
+    def render_frames(self, commands, name):
+        loop = struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 4) + bytes([64] * 16)
+        self.source.write_bytes(archive(commands, sample=loop))
+        path = self.directory / name
+        result = subprocess.run([str(CLI), "render", str(self.source), "0", str(path),
+                                 "--rate", "8000", "--max-seconds", "2"], capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return path.read_bytes()
+
+    def test_prefixes_supply_the_final_parameter(self):
+        note = bytes([60, 127, 12, 0xFF])
+        fixed = self.render_frames(bytes([0x80, 24]) + note, "fixed.wav")
+        # Variable 0 holds 24, then a rest takes its length from it.
+        variable = self.render_frames(bytes([0xB0, 0, 24, 0, 0xA1, 0x80, 0]) + note, "variable.wav")
+        # A random range with equal bounds is a fixed value.
+        ranged = self.render_frames(bytes([0xA0, 0x80, 24, 0, 24, 0]) + note, "ranged.wav")
+        # A velocity-style fixed parameter comes before the wrapped duration.
+        duration = self.render_frames(bytes([0xB0, 1, 12, 0, 0xA1, 60, 127, 1, 0xFF]), "duration.wav")
+        self.assertEqual(fixed, variable)
+        self.assertEqual(fixed, ranged)
+        self.assertEqual(duration, self.render_frames(bytes([60, 127, 12, 0xFF]), "plain.wav"))
+
+    def test_random_is_seeded_and_bounded(self):
+        # var0 = random in [0, 40]; the rest lasts that many ticks before a 12 tick note.
+        commands = bytes([0xB6, 0, 40, 0, 0xA1, 0x80, 0, 60, 127, 12, 0xFF])
+        first = self.render_frames(commands, "random-a.wav")
+        self.assertEqual(first, self.render_frames(commands, "random-b.wav"))
+        frames = (len(first) - 44) // 4
+        self.assertTrue(12 * 8000 // 96 - 50 <= frames <= 52 * 8000 // 96 + 50, frames)
+
+    def test_unusable_wave_does_not_fail_the_bank(self):
+        self.source.write_bytes(archive(bytes([60, 127, 12, 0xFF]), bad_loop=True))
+        path = self.directory / "bad.wav"
+        result = subprocess.run([str(CLI), "render", str(self.source), "0", str(path),
+                                 "--rate", "8000", "--max-seconds", "1"], capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"missing or unsupported instruments: 1", result.stderr)
+
     def test_time_limit_and_existing_output(self):
         commands = bytes([60, 127, 12, 0x94, 0, 0, 0])
         output, result = self.render(commands)
@@ -86,7 +214,7 @@ class RenderTest(unittest.TestCase):
 
     def test_reports_errors_without_partial_output(self):
         cases = [
-            (bytes([60, 127, 12, 0xA2, 0xFF]), b"unsupported_opcode"),
+            (bytes([60, 127, 12, 0xA3, 0xFF]), b"unsupported_opcode"),
             (bytes([0x94, 0xFF, 0, 0]), b"malformed_sequence"),
             (bytes([0x94, 0, 0, 0]), b"instruction_limit"),
         ]

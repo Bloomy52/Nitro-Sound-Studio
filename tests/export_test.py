@@ -103,6 +103,15 @@ class ExportTest(unittest.TestCase):
         self.assertEqual([event[1] for event in events if event[2] == 0x90], [0, 12])
         self.assertFalse(any(s == 0xb0 and v[0] in (116, 117) for _, _, s, v in events))
 
+    def test_conditional_back_edge_is_traced_to_completion(self):
+        # var0 counts up while it is below 3, so the note plays three times before the last one.
+        commands = bytes([0xb0, 0, 0, 0, 60, 127, 12, 0xb1, 0, 1, 0, 0xbc, 0, 3, 0,
+                          0xa2, 0x94, 4, 0, 0, 62, 127, 12, 0xff])
+        events = read_midi(self.invoke("export-midi", commands, "counted.mid"))
+        self.assertEqual([(e[1], e[3][0]) for e in events if e[2] & 0xf0 == 0x90],
+                         [(0, 60), (12, 60), (24, 60), (36, 62)])
+        self.assertFalse(any(s == 0xb0 and v[0] in (116, 117) for _, _, s, v in events))
+
     def test_shared_command_tail_does_not_cut_off_another_track(self):
         commands = bytes([0xfe, 3, 0, 0x93, 1, 12, 0, 0, 60, 127, 6, 0xff,
                           0x80, 12, 0x94, 8, 0, 0])

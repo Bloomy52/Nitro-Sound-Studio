@@ -14,6 +14,7 @@ This records the current intent; a **provisional** item is not a binding impleme
 | 2026-11-19 | Use vgmstream for STRM where practical | Provisional | Validate the actual libvgmstream API and needed codecs |
 | 2026-11-19 | Use VGMTrans and SSEQPlayer/NCSF as primary implementation candidates | Provisional | Audit actual modularity, fidelity, licenses, and provenance |
 | 2026-11-19 | Do not bundle Nintendo copyrighted game audio | Confirmed | User provides input; test fixtures must be legal/synthetic |
+| 2026-11-19 | Random SSEQ commands (`0xa0`, `0xb6`) use a fixed-seed generator, so each sequence makes the same choices on every play and export | Confirmed | Owner asked for every song to render; the seed is arbitrary and does not reproduce the game's randomness |
 
 ## Open choices for the owner
 
