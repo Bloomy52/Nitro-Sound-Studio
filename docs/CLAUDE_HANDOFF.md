@@ -49,3 +49,10 @@ The following are **not** GUI work unless separately authorized: SSEQ interprete
 ## Example future Claude prompt
 
 > Build the DS Studio Qt Quick/QML interface against the approved, tested C++17 core façade. Treat the audio engine and parser as stable. Implement archive browsing, metadata inspection, transport controls, looping, and WAV/MIDI/SF2 export flows with a polished dark-only UI. Keep the sound engine and export semantics unchanged; report any backend issue with a reproducer. Verify the GUI end-to-end using the same CLI-tested functions, make logical commits, and stop only if a test fails or a blocking API choice must be made.
+
+## Known issues and constraints (as of `fix/review-followups`)
+
+- `SequencePlayer` re-reads and parses the whole SDAT on construction; there is no shared archive handle yet. Do not replace or close an archive under a playing sequence.
+- Not implemented: random SSEQ commands (`0xa0`, `0xb6`), `0xa1`, volume/pan modulation, portamento, sweep pitch, seek, loop playback in the player, STRM.
+- Envelope and mixer are approximations; no reference-audio comparison or `sseq2mid -d` comparison has been run.
+- Windows/MSVC CI has not run yet.
