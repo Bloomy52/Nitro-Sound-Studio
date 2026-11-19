@@ -107,6 +107,19 @@ class RenderTest(unittest.TestCase):
         self.assertNotEqual(sound, (0, 0))
         self.assertEqual(silence, (0, 0))
 
+    def test_adjacent_tied_notes_match_one_long_note(self):
+        loop = struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 4) + bytes([64] * 16)
+        frames = []
+        for name, commands in (("split", bytes([0xD0, 40, 0xC8, 1, 60, 127, 12, 60, 127, 12, 0xFF])),
+                               ("whole", bytes([0xD0, 40, 0xC8, 1, 60, 127, 24, 0xFF]))):
+            self.source.write_bytes(archive(commands, sample=loop))
+            path = self.directory / (name + ".wav")
+            result = subprocess.run([str(CLI), "render", str(self.source), "0", str(path),
+                                     "--rate", "8000", "--max-seconds", "1"], capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            frames.append(path.read_bytes())
+        self.assertEqual(frames[0], frames[1])
+
     def test_vibrato_changes_pitch_and_respects_delay(self):
         ramp = struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 4) + bytes(range(0, 128, 8))
         note = bytes([60, 127, 48, 0xFF])

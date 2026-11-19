@@ -206,6 +206,7 @@ struct SequencePlayer::Impl {
     unsigned override_value = 0;
     std::array<std::optional<ExportLoop>, track_count> repeats{};
     bool ambiguous_repeat = false;
+    bool conditional_flow = false;
     std::optional<std::uint64_t> first_repeat_tick;
     std::vector<detail::SequenceEvent>* trace = nullptr;
 
@@ -381,6 +382,11 @@ struct SequencePlayer::Impl {
     }
 
     void repeat(unsigned id, std::size_t target, bool exportable) noexcept {
+        if (conditional_flow) {
+            // A state-dependent back edge may be finite, so it must neither end tracing nor define a loop.
+            ambiguous_repeat = true;
+            return;
+        }
         const auto* previous = visits.find(id, target);
         if (!previous || previous->generation != generations[id] || previous->tick >= status.ticks) return;
         if (!first_repeat_tick) first_repeat_tick = status.ticks;
@@ -609,7 +615,9 @@ struct SequencePlayer::Impl {
             // A randomized or variable jump cannot be reported as one fixed loop.
             if (wrapped == 0x94 || wrapped == 0x95 || wrapped == 0xd4) ambiguous_repeat = true;
             override_active = true;
+            conditional_flow = true;
             const bool executed = execute(id, wrapped, address);
+            conditional_flow = false;
             const bool consumed = !override_active;
             override_active = false;
             return executed && consumed;
@@ -627,7 +635,10 @@ struct SequencePlayer::Impl {
             if (next == 0x94 || next == 0x95 || next == 0xd4 || next == 0xfc || next == 0xfd) {
                 ambiguous_repeat = true;
             }
-            return execute(id, next, address);
+            conditional_flow = true;
+            const bool executed = execute(id, next, address);
+            conditional_flow = false;
+            return executed;
         }
         if (opcode >= 0xb0 && opcode <= 0xbd) return variable_command(id, opcode, address);
 
@@ -688,12 +699,18 @@ struct SequencePlayer::Impl {
 
     void tick() noexcept {
         constexpr unsigned instruction_budget = 4096;
-        if (status.ticks != 0) {
+        // A tied voice waits for the commands at this tick, since a continuation re-pitches it.
+        const auto release_due = [this](bool tied) {
+            if (status.ticks == 0) return;
             for (auto& voice : voices) {
-                if (voice.off_tick <= status.ticks) voice.begin_release();
+                if (voice.tied == tied && voice.off_tick <= status.ticks) voice.begin_release();
             }
+        };
+        release_due(false);
+        if (sequence_ended) {
+            release_due(true);
+            return;
         }
-        if (sequence_ended) return;
         unsigned remaining = instruction_budget;
         for (unsigned id = 0; id < tracks.size(); ++id) {
             auto& track = tracks[id];
@@ -721,6 +738,7 @@ struct SequencePlayer::Impl {
         }
         sequence_ended = std::none_of(tracks.begin(), tracks.end(),
             [](const Track& track) { return track.active; });
+        release_due(true);
         if (first_repeat_tick) resolve_export_loop();
     }
 
