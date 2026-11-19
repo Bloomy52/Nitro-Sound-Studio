@@ -10,7 +10,7 @@ import wave
 from catalog_test import CLI, assemble_archive, block, nitro_file, record_section
 
 
-def archive(commands, drum=False, bad_loop=False):
+def archive(commands, drum=False, bad_loop=False, sample=None):
     # Three single-zone instruments use PCM, square wave, and noise respectively.
     envelope = (60, 127, 127, 127, 127, 64)
     pcm = struct.pack("<HH6B", 0, 0, *envelope)
@@ -21,7 +21,7 @@ def archive(commands, drum=False, bad_loop=False):
                         for i, kind in enumerate((1, 2, 16 if drum else 3)))
     bank = nitro_file(b"SBNK", block(b"DATA", bytes(32) + struct.pack("<I", 3) + pointers + zones))
     # A bad loop starts at the end of the decoded data.
-    sample = (struct.pack("<BBHHHI", 0, 1, 8000, 2094, 1, 0) if bad_loop
+    sample = sample or (struct.pack("<BBHHHI", 0, 1, 8000, 2094, 1, 0) if bad_loop
               else struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 1)) + bytes([64, 64, 64, 64])
     swar = nitro_file(b"SWAR", block(b"DATA", bytes(32) + struct.pack("<II", 1, 64) + sample))
     sequence = nitro_file(b"SSEQ", block(b"DATA", struct.pack("<I", 28) + commands))
@@ -68,6 +68,44 @@ class RenderTest(unittest.TestCase):
                                      (2, 2, 8000))
                     self.assertEqual(output.getnframes(), expected_frames)
                     self.assertTrue(any(output.readframes(expected_frames)))
+
+    def test_sample_encodings_decode_to_the_same_level(self):
+        # A constant 0.5 level: PCM8 64, PCM16 0x4000, and ADPCM with zero deltas from predictor 0x4000.
+        samples = {
+            "pcm8": struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 4) + bytes([64] * 16),
+            "pcm16": struct.pack("<BBHHHI", 1, 1, 8000, 2094, 0, 4) + struct.pack("<8h", *[0x4000] * 8),
+            "adpcm": struct.pack("<BBHHHI", 2, 1, 8000, 2094, 1, 3) + struct.pack("<HH", 0x4000, 0) + bytes(12),
+        }
+        renders = {}
+        for name, sample in samples.items():
+            self.source.write_bytes(archive(bytes([60, 127, 48, 0xFF]), sample=sample))
+            path = self.directory / (name + ".wav")
+            result = subprocess.run([str(CLI), "render", str(self.source), "0", str(path),
+                                     "--rate", "8000", "--max-seconds", "1"], capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with wave.open(str(path), "rb") as output:
+                frames = output.readframes(output.getnframes())
+            middle = struct.unpack_from("<2h", frames, 4 * 2000)
+            self.assertTrue(1900 < middle[0] < 2200, (name, middle))
+            renders[name] = frames
+        self.assertEqual(renders["pcm8"], renders["pcm16"])
+        self.assertEqual(renders["pcm8"], renders["adpcm"])
+
+    def test_tied_notes_release_when_their_length_ends(self):
+        loop = struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 4) + bytes([64] * 16)
+        # Tie on, two legato notes of 12 ticks, then a 48 tick rest before the track ends.
+        commands = bytes([0xC8, 1, 60, 127, 12, 62, 127, 12, 0x80, 48, 0xFF])
+        self.source.write_bytes(archive(commands, sample=loop))
+        path = self.directory / "tie.wav"
+        result = subprocess.run([str(CLI), "render", str(self.source), "0", str(path),
+                                 "--rate", "8000", "--max-seconds", "1"], capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with wave.open(str(path), "rb") as output:
+            frames = output.readframes(output.getnframes())
+        sound = struct.unpack_from("<2h", frames, 4 * 1000)
+        silence = struct.unpack_from("<2h", frames, 4 * 4800)
+        self.assertNotEqual(sound, (0, 0))
+        self.assertEqual(silence, (0, 0))
 
     def test_unusable_wave_does_not_fail_the_bank(self):
         self.source.write_bytes(archive(bytes([60, 127, 12, 0xFF]), bad_loop=True))

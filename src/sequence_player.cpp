@@ -290,6 +290,7 @@ struct SequencePlayer::Impl {
                 if (voice.stage != Stage::off && voice.track == id && voice.tied) {
                     voice.key = key;
                     voice.velocity = midi_value(velocity) / 127.0;
+                    voice.off_tick = duration != 0 ? status.ticks + duration : unvisited;
                     tune(voice);
                     return;
                 }
@@ -325,7 +326,7 @@ struct SequencePlayer::Impl {
         voice->velocity = midi_value(velocity) / 127.0;
         voice->sample = found->sample ? &input.samples[*found->sample] : nullptr;
         voice->tied = track.tie;
-        if (!track.tie && duration != 0) voice->off_tick = status.ticks + duration;
+        if (duration != 0) voice->off_tick = status.ticks + duration;
 
         auto envelope = found->envelope;
         for (std::size_t stage = 0; stage < envelope.size(); ++stage) {
