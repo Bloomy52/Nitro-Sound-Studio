@@ -138,6 +138,11 @@ int run(int argc, Char* argv[]) {
             if (argc >= 5 && command == "export-midi") {
                 return midi(argc, argv);
             }
+            if (argc == 5 && command == "render-stream") {
+                ds_studio::render_stream_wav(argv[2], read_number(argv[3]), argv[4]);
+                std::cerr << "Rendered stream\n";
+                return 0;
+            }
             if (argc == 5 && command == "export-sf2") {
                 const auto report = ds_studio::export_sf2(argv[2], read_number(argv[3]), argv[4]);
                 std::cerr << "Exported " << report.presets << " presets, " << report.zones
@@ -156,7 +161,8 @@ int run(int argc, Char* argv[]) {
                      " [--effect <SSAR entry>] [--rate <Hz>] [--max-seconds <seconds>]\n"
                      "       ds-studio export-midi <file.sdat> <INFO index> <new.mid>"
                      " [--effect <SSAR entry>] [--max-ticks <ticks>] [--no-loop-markers]\n"
-                     "       ds-studio export-sf2 <file.sdat> <SBNK INFO index> <new.sf2>\n";
+                     "       ds-studio export-sf2 <file.sdat> <SBNK INFO index> <new.sf2>\n"
+                     "       ds-studio render-stream <file.sdat> <STRM INFO index> <new.wav>\n";
         return 2;
     } catch (const ds_studio::CatalogError& error) {
         std::cerr << ds_studio::error_name(error.code()) << ": " << error.what() << '\n';
