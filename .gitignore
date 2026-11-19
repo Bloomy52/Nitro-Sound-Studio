@@ -140,3 +140,5 @@ Network Trash Folder
 Temporary Items
 .apdisk
 
+### Project Specific Gitignore
+test_sdats/
