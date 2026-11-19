@@ -1,5 +1,6 @@
 #include "sequence_player.h"
 #include "sequence_inputs.h"
+#include "sequence_trace.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +14,13 @@ namespace {
 constexpr unsigned track_count = 16;
 constexpr auto unvisited = std::numeric_limits<std::uint64_t>::max();
 constexpr double signal_scale = 8192.0;
+constexpr std::size_t trace_event_limit = 250000;
+
+struct Visit {
+    std::uint64_t frame = 0;
+    std::uint64_t tick = unvisited;
+    unsigned track = 0;
+};
 
 enum class StackKind { call, loop };
 struct StackEntry {
@@ -103,8 +111,7 @@ int signed_byte(unsigned value) {
 
 // Monotone, bounded ADSR approximation. Exact Nitro attenuation curves are a separate fidelity target.
 double envelope_step(unsigned value, unsigned rate, double slow_seconds) {
-    const double inverse = (127 - midi_value(value)) / 127.0;
-    return 1.0 / (1.0 + rate * slow_seconds * inverse * inverse);
+    return 1.0 / (1.0 + rate * detail::envelope_seconds(value, slow_seconds));
 }
 
 std::int16_t pcm16(double value) {
@@ -116,14 +123,15 @@ std::int16_t pcm16(double value) {
 struct SequencePlayer::Impl {
     Impl(detail::SequenceInputs source, unsigned rate)
         : input(std::move(source)), sample_rate(rate), tick_threshold(60u * rate),
-          root_visits(input.commands.size(), unvisited) {
+          visits(input.commands.size()) {
+        ended.fill(unvisited);
         start_track(0, input.start);
     }
 
     detail::SequenceInputs input;
     unsigned sample_rate;
     unsigned tick_threshold;
-    std::vector<std::uint64_t> root_visits;
+    std::vector<Visit> visits;
     std::array<Track, track_count> tracks{};
     std::array<Voice, 16> voices{};
     PlaybackReport status;
@@ -132,14 +140,33 @@ struct SequencePlayer::Impl {
     unsigned tick_phase = 0;
     std::uint16_t track_mask = 0xffff;
     bool sequence_ended = false;
+    std::array<bool, track_count> started{};
+    std::array<std::uint64_t, track_count> ended{};
+    std::array<std::optional<ExportLoop>, track_count> repeats{};
+    bool ambiguous_repeat = false;
+    std::optional<std::uint64_t> first_repeat_tick;
+    std::vector<detail::SequenceEvent>* trace = nullptr;
 
     void start_track(unsigned id, std::size_t pc) noexcept {
         auto& track = tracks[id];
+        if (started[id]) ambiguous_repeat = true;
+        started[id] = true;
         track = Track{};
         track.active = true;
         track.pc = pc;
         track.ready = status.ticks;
         track.priority = input.priority + 64;
+    }
+
+    void event(unsigned track, detail::EventKind kind, unsigned value, unsigned velocity = 0,
+               unsigned duration = 0) noexcept {
+        if (!trace) return;
+        if (trace->size() == trace_event_limit) {
+            stop(PlaybackState::instruction_limit, track, tracks[track].pc);
+            return;
+        }
+        trace->push_back({static_cast<std::uint32_t>(status.ticks), track, kind, value,
+                          velocity, duration});
     }
 
     void stop(PlaybackState state, unsigned id, std::size_t address) noexcept {
@@ -208,6 +235,10 @@ struct SequencePlayer::Impl {
     void note_on(unsigned id, unsigned key, unsigned velocity, unsigned duration) noexcept {
         const auto& track = tracks[id];
         key = static_cast<unsigned>(std::clamp(static_cast<int>(key) + track.transpose, 0, 127));
+        if (trace) {
+            event(id, detail::EventKind::note, key, midi_value(velocity), duration);
+            return;
+        }
         if (track.tie) {
             for (auto& voice : voices) {
                 if (voice.stage != Stage::off && voice.track == id && voice.tied) {
@@ -261,12 +292,35 @@ struct SequencePlayer::Impl {
         tune(*voice);
     }
 
-    void repeat(unsigned id, std::size_t target) noexcept {
-        if (id != 0 || status.loop) return;
-        const auto previous = root_visits[target];
-        if (previous != unvisited && previous < status.frames) {
-            status.loop = LoopObservation{previous, status.frames};
+    void repeat(unsigned id, std::size_t target, bool exportable) noexcept {
+        const auto previous = visits[target];
+        if (previous.tick >= status.ticks) return;
+        if (!first_repeat_tick) first_repeat_tick = status.ticks;
+        if (previous.track != id || !exportable) {
+            ambiguous_repeat = true;
+            return;
         }
+        if (!repeats[id]) {
+            repeats[id] = ExportLoop{previous.frame, status.frames, previous.tick, status.ticks, id};
+        }
+        if (id == 0 && !status.loop && previous.frame < status.frames) {
+            status.loop = LoopObservation{previous.frame, status.frames};
+        }
+    }
+
+    void resolve_export_loop() noexcept {
+        status.export_loop.reset();
+        if (!first_repeat_tick || ambiguous_repeat) return;
+        const auto candidate = std::find_if(repeats.begin(), repeats.end(),
+            [](const auto& region) { return region.has_value(); });
+        if (candidate == repeats.end()) return;
+        for (unsigned id = 0; id < track_count; ++id) {
+            if (!started[id] || ended[id] <= (*candidate)->first_tick) continue;
+            const auto& region = repeats[id];
+            if (!region || region->first_tick != (*candidate)->first_tick
+                || region->repeat_tick != (*candidate)->repeat_tick) return;
+        }
+        status.export_loop = **candidate;
     }
 
     bool control_flow(unsigned id, unsigned opcode, unsigned operand, std::size_t address) noexcept {
@@ -277,7 +331,7 @@ struct SequencePlayer::Impl {
                 if (track.depth == track.stack.size()) return false;
                 track.stack[track.depth++] = {StackKind::call, track.pc, 0};
             } else if (operand <= address) {
-                repeat(id, operand);
+                repeat(id, operand, track.depth == 0);
             }
             track.pc = operand;
             return true;
@@ -297,7 +351,7 @@ struct SequencePlayer::Impl {
         if (opcode == 0xfc && top.kind == StackKind::loop) {
             if (top.remaining == 0) {
                 if (top.address >= input.commands.size()) return false;
-                repeat(id, top.address);
+                repeat(id, top.address, track.depth == 1);
                 track.pc = top.address;
             } else if (--top.remaining != 0) {
                 track.pc = top.address;
@@ -325,7 +379,10 @@ struct SequencePlayer::Impl {
         case 0x81:
             if (!read_vlq(track, value)) return false;
             if (opcode == 0x80) track.ready = status.ticks + value;
-            else track.program = value;
+            else {
+                track.program = value;
+                event(id, detail::EventKind::program, value);
+            }
             return true;
         case 0x93: {
             unsigned target = 0;
@@ -350,6 +407,7 @@ struct SequencePlayer::Impl {
             return true;
         case 0xff:
             track.active = false;
+            ended[id] = status.ticks;
             for (auto& voice : voices) {
                 if (voice.track == id && voice.off_tick == unvisited) voice.begin_release();
             }
@@ -357,6 +415,7 @@ struct SequencePlayer::Impl {
         case 0xe1:
             if (!read_value(track, 2, value) || value == 0) return false;
             tempo = value;
+            event(id, detail::EventKind::tempo, value);
             return true;
         default:
             break;
@@ -365,12 +424,23 @@ struct SequencePlayer::Impl {
         if (opcode >= 0xc0 && opcode <= 0xd7) {
             if (!read_value(track, 1, value)) return false;
             switch (opcode) {
-            case 0xc0: track.pan = midi_value(value); break;
-            case 0xc1: track.volume = midi_value(value); break;
-            case 0xc2: master_volume = midi_value(value); break;
+            case 0xc0: track.pan = midi_value(value); event(id, detail::EventKind::pan, track.pan); break;
+            case 0xc1: track.volume = midi_value(value); event(id, detail::EventKind::volume, track.volume); break;
+            case 0xc2:
+                master_volume = midi_value(value);
+                event(id, detail::EventKind::master_volume, master_volume);
+                break;
             case 0xc3: track.transpose = signed_byte(value); break;
-            case 0xc4: track.bend = signed_byte(value); refresh_pitch(id); break;
-            case 0xc5: track.bend_range = midi_value(value); refresh_pitch(id); break;
+            case 0xc4:
+                track.bend = signed_byte(value);
+                refresh_pitch(id);
+                event(id, detail::EventKind::bend, static_cast<unsigned>(track.bend + 128));
+                break;
+            case 0xc5:
+                track.bend_range = midi_value(value);
+                refresh_pitch(id);
+                event(id, detail::EventKind::bend_range, track.bend_range);
+                break;
             case 0xc6: track.priority = input.priority + value; break;
             case 0xc7: track.note_wait = value != 0; break;
             case 0xc8:
@@ -380,7 +450,10 @@ struct SequencePlayer::Impl {
             case 0xd0: case 0xd1: case 0xd2: case 0xd3:
                 track.envelope[opcode - 0xd0] = midi_value(value);
                 break;
-            case 0xd5: track.expression = midi_value(value); break;
+            case 0xd5:
+                track.expression = midi_value(value);
+                event(id, detail::EventKind::expression, track.expression);
+                break;
             default: ++status.unsupported[opcode]; break;
             }
         } else if (opcode == 0xe0 || opcode == 0xe3) {
@@ -416,7 +489,9 @@ struct SequencePlayer::Impl {
                     stop(PlaybackState::malformed_sequence, id, address);
                     return;
                 }
-                if (id == 0 && root_visits[address] == unvisited) root_visits[address] = status.frames;
+                if (visits[address].tick == unvisited) {
+                    visits[address] = {status.frames, status.ticks, id};
+                }
                 if (!execute(id, opcode, address)) {
                     stop(PlaybackState::malformed_sequence, id, address);
                     return;
@@ -426,6 +501,7 @@ struct SequencePlayer::Impl {
         }
         sequence_ended = std::none_of(tracks.begin(), tracks.end(),
             [](const Track& track) { return track.active; });
+        if (first_repeat_tick) resolve_export_loop();
     }
 
     double oscillator(Voice& voice) noexcept {
@@ -525,6 +601,40 @@ std::size_t SequencePlayer::read_frames(std::int16_t* output, std::size_t frames
 
 const PlaybackReport& SequencePlayer::report() const noexcept {
     return impl_->status;
+}
+
+detail::SequenceTrace detail::trace_sequence(const std::filesystem::path& archive, std::uint32_t index,
+                                             std::optional<std::uint32_t> effect, std::uint32_t max_ticks) {
+    SequencePlayer::Impl player(load_sequence(archive, index, effect, false), 32768);
+    SequenceTrace result{{}, std::move(player.input.percussion_programs), {}, player.input.volume,
+                         false, false};
+    result.events.reserve(trace_event_limit);
+    player.trace = &result.events;
+    while (true) {
+        player.tick();
+        if (player.status.state != PlaybackState::playing) break;
+        if (player.first_repeat_tick) {
+            result.repeated = true;
+            break;
+        }
+        if (player.sequence_ended) {
+            player.status.state = PlaybackState::finished;
+            break;
+        }
+        std::uint64_t next_tick = unvisited;
+        for (const auto& track : player.tracks) {
+            if (track.active) next_tick = std::min(next_tick, track.ready);
+        }
+        next_tick = std::max(next_tick, player.status.ticks + 1);
+        if (next_tick > max_ticks) {
+            player.status.ticks = max_ticks;
+            result.limited = true;
+            break;
+        }
+        player.status.ticks = next_tick;
+    }
+    result.report = player.status;
+    return result;
 }
 
 const char* playback_state_name(PlaybackState state) {

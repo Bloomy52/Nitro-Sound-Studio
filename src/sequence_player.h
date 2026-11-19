@@ -9,6 +9,12 @@
 
 namespace ds_studio {
 
+namespace detail {
+struct SequenceTrace;
+SequenceTrace trace_sequence(const std::filesystem::path&, std::uint32_t,
+                             std::optional<std::uint32_t>, std::uint32_t);
+}
+
 enum class PlaybackState {
     playing,
     finished,
@@ -22,6 +28,14 @@ struct LoopObservation {
     std::uint64_t repeat_frame;
 };
 
+struct ExportLoop {
+    std::uint64_t first_frame;
+    std::uint64_t repeat_frame;
+    std::uint64_t first_tick;
+    std::uint64_t repeat_tick;
+    unsigned track;
+};
+
 struct PlaybackReport {
     PlaybackState state = PlaybackState::playing;
     std::uint64_t frames = 0;
@@ -33,6 +47,7 @@ struct PlaybackReport {
     std::uint64_t rejected_notes = 0;
     std::uint64_t zero_length_notes = 0;
     std::optional<LoopObservation> loop;
+    std::optional<ExportLoop> export_loop;
 };
 
 class SequencePlayer {
@@ -51,6 +66,8 @@ public:
     const PlaybackReport& report() const noexcept;
 
 private:
+    friend detail::SequenceTrace detail::trace_sequence(const std::filesystem::path&, std::uint32_t,
+                                                        std::optional<std::uint32_t>, std::uint32_t);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

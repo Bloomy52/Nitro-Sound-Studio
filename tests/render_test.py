@@ -56,6 +56,7 @@ class RenderTest(unittest.TestCase):
                 second, result = self.render(commands, name + "-repeat.wav")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(first.read_bytes(), second.read_bytes())
+                self.assertEqual(len(first.read_bytes()), 44 + 4 * expected_frames)
                 with wave.open(str(first), "rb") as output:
                     self.assertEqual((output.getnchannels(), output.getsampwidth(), output.getframerate()),
                                      (2, 2, 8000))
@@ -71,6 +72,10 @@ class RenderTest(unittest.TestCase):
         with wave.open(str(output), "rb") as stream:
             self.assertEqual(stream.getnframes(), 8000)
         data = output.read_bytes()
+        sampler = 44 + 4 * 8000
+        self.assertEqual(data[sampler:sampler + 4], b"smpl")
+        self.assertEqual(struct.unpack_from("<I", data, 4)[0], len(data) - 8)
+        self.assertEqual(struct.unpack_from("<II", data, sampler + 52), (0, 999))
         _, result = self.render(commands)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(output.read_bytes(), data)
