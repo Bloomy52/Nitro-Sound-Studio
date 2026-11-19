@@ -29,12 +29,15 @@ struct SequenceInputs {
     std::vector<std::uint8_t> commands;
     std::vector<std::vector<Zone>> programs;
     std::vector<Sample> samples;
+    std::vector<bool> percussion_programs;
     std::size_t start = 0;
     unsigned volume = 127;
     unsigned priority = 64;
 };
 
 SequenceInputs load_sequence(const std::filesystem::path& path, std::uint32_t index,
-                             std::optional<std::uint32_t> effect);
+                             std::optional<std::uint32_t> effect, bool decode_samples = true);
+SequenceInputs load_bank(const std::filesystem::path& path, std::uint32_t index);
+double envelope_seconds(unsigned value, double slow_seconds);
 
 }

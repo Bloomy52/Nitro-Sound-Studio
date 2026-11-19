@@ -10,11 +10,15 @@ import wave
 from catalog_test import CLI, assemble_archive, block, nitro_file, record_section
 
 
-def archive(commands):
+def archive(commands, drum=False):
     # Three single-zone instruments use PCM, square wave, and noise respectively.
     envelope = (60, 127, 127, 127, 127, 64)
-    zones = b"".join(struct.pack("<HH6B", wave_id, 0, *envelope) for wave_id in (0, 3, 0))
-    pointers = b"".join(struct.pack("<BHx", i + 1, 72 + i * 10) for i in range(3))
+    pcm = struct.pack("<HH6B", 0, 0, *envelope)
+    square = struct.pack("<HH6B", 3, 0, *envelope)
+    third = bytes([60, 61]) + struct.pack("<H", 3) + pcm + struct.pack("<H", 1) + pcm if drum else pcm
+    zones = pcm + square + third
+    pointers = b"".join(struct.pack("<BHx", kind, 72 + i * 10)
+                        for i, kind in enumerate((1, 2, 16 if drum else 3)))
     bank = nitro_file(b"SBNK", block(b"DATA", bytes(32) + struct.pack("<I", 3) + pointers + zones))
     sample = struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 1) + bytes([64, 64, 64, 64])
     swar = nitro_file(b"SWAR", block(b"DATA", bytes(32) + struct.pack("<II", 1, 64) + sample))
@@ -56,6 +60,7 @@ class RenderTest(unittest.TestCase):
                 second, result = self.render(commands, name + "-repeat.wav")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(first.read_bytes(), second.read_bytes())
+                self.assertEqual(len(first.read_bytes()), 44 + 4 * expected_frames)
                 with wave.open(str(first), "rb") as output:
                     self.assertEqual((output.getnchannels(), output.getsampwidth(), output.getframerate()),
                                      (2, 2, 8000))
@@ -71,6 +76,10 @@ class RenderTest(unittest.TestCase):
         with wave.open(str(output), "rb") as stream:
             self.assertEqual(stream.getnframes(), 8000)
         data = output.read_bytes()
+        sampler = 44 + 4 * 8000
+        self.assertEqual(data[sampler:sampler + 4], b"smpl")
+        self.assertEqual(struct.unpack_from("<I", data, 4)[0], len(data) - 8)
+        self.assertEqual(struct.unpack_from("<II", data, sampler + 52), (0, 999))
         _, result = self.render(commands)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(output.read_bytes(), data)

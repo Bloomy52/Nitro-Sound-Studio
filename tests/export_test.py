@@ -1,0 +1,184 @@
+"""Structural export scenarios for the owner to run with CTest."""
+
+from pathlib import Path
+import struct
+import subprocess
+import tempfile
+import unittest
+
+from render_test import CLI, archive
+
+
+def read_midi(data):
+    file_id, length, kind, tracks, division = struct.unpack_from(">4sIHHH", data)
+    assert (file_id, length, kind, division) == (b"MThd", 6, 1, 48)
+    offset = 14
+    messages = []
+    for track in range(tracks):
+        chunk, size = struct.unpack_from(">4sI", data, offset)
+        assert chunk == b"MTrk"
+        offset += 8
+        end = offset + size
+        tick = 0
+
+        def read_vlq():
+            nonlocal offset
+            value = 0
+            for _ in range(4):
+                byte = data[offset]
+                offset += 1
+                value = (value << 7) | (byte & 127)
+                if byte < 128:
+                    return value
+            raise ValueError("Invalid MIDI VLQ")
+
+        while offset < end:
+            tick += read_vlq()
+            status = data[offset]
+            offset += 1
+            if status == 0xff:
+                meta = data[offset]
+                offset += 1
+                count = read_vlq()
+                values = (meta, *data[offset:offset + count])
+            elif status == 0xf0:
+                count = read_vlq()
+                values = tuple(data[offset:offset + count])
+            else:
+                count = 1 if status & 0xf0 in (0xc0, 0xd0) else 2
+                values = tuple(data[offset:offset + count])
+            offset += count
+            messages.append((track, tick, status, values))
+        assert offset == end
+    assert offset == len(data)
+    return messages
+
+
+def riff_chunks(data):
+    offset = 0
+    while offset < len(data):
+        tag, size = struct.unpack_from("<4sI", data, offset)
+        start = offset + 8
+        end = start + size
+        assert end <= len(data)
+        yield tag, data[start:end]
+        offset = end + (size & 1)
+    assert offset == len(data)
+
+
+class ExportTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.directory = Path(directory.name)
+        self.source = self.directory / "sequence.sdat"
+
+    def invoke(self, command, commands, name, *options, drum=False):
+        self.source.write_bytes(archive(commands, drum=drum))
+        output = self.directory / name
+        result = subprocess.run([str(CLI), command, str(self.source), "0", str(output), *options],
+                                capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return output.read_bytes()
+
+    def test_duke_markers_and_tempo(self):
+        # Tempo 100 at tick 0, four ticks of intro, then a 12-tick backward loop.
+        commands = bytes([0xe1, 100, 0, 0x80, 4, 60, 127, 12, 0x94, 5, 0, 0])
+        marked = read_midi(self.invoke("export-midi", commands, "loop.mid"))
+        plain = read_midi(self.invoke("export-midi", commands, "plain.mid", "--no-loop-markers"))
+
+        def marker(event):
+            return event[2] & 0xf0 == 0xb0 and event[3][0] in (116, 117)
+
+        self.assertEqual([event for event in marked if marker(event)],
+                         [(1, 4, 0xb0, (116, 0)), (1, 16, 0xb0, (117, 0))])
+        self.assertEqual([event for event in marked if not marker(event)], plain)
+        self.assertIn((0, 0, 0xff, (0x51, *bytes.fromhex("0927c0"))), marked)
+        self.assertIn((1, 4, 0x90, (60, 127)), marked)
+        self.assertIn((1, 16, 0x80, (60, 0)), marked)
+
+    def test_finite_repeat_has_no_loop_markers(self):
+        commands = bytes([0xd4, 2, 60, 127, 12, 0xfc, 0xff])
+        events = read_midi(self.invoke("export-midi", commands, "finite.mid"))
+        self.assertEqual([event[1] for event in events if event[2] == 0x90], [0, 12])
+        self.assertFalse(any(s == 0xb0 and v[0] in (116, 117) for _, _, s, v in events))
+
+    def test_shared_command_tail_does_not_cut_off_another_track(self):
+        commands = bytes([0xfe, 3, 0, 0x93, 1, 12, 0, 0, 60, 127, 6, 0xff,
+                          0x80, 12, 0x94, 8, 0, 0])
+        events = read_midi(self.invoke("export-midi", commands, "shared-tail.mid"))
+        self.assertEqual([(track, tick) for track, tick, status, _ in events
+                          if status & 0xf0 == 0x90], [(1, 0), (2, 12)])
+        self.assertIn((2, 18, 0x81, (60, 0)), events)
+        self.assertFalse(any(s & 0xf0 == 0xb0 and v[0] in (116, 117) for _, _, s, v in events))
+
+    def test_reopened_track_restores_midi_channel_defaults(self):
+        first = bytes([0x81, 1, 0xc0, 0, 0xc1, 80, 0xd5, 32, 0xc4, 64, 0xc5, 12,
+                       0xc7, 0, 60, 127, 20, 0xff])
+        root = bytes([0xfe, 3, 0, 0x93, 1, 16, 0, 0, 0x80, 12,
+                      0x93, 1, 16 + len(first), 0, 0, 0xff])
+        events = read_midi(self.invoke("export-midi", root + first + bytes([60, 127, 24, 0xff]),
+                                       "reopened.mid"))
+        reset = [(status, values) for track, tick, status, values in events
+                 if track == 1 and tick == 12]
+        self.assertIn((0x80, (60, 0)), reset)
+        for event in [(0xc0, (0,)), (0xb0, (7, 127)), (0xb0, (10, 64)), (0xb0, (11, 127)),
+                      (0xe0, (0, 64)), (0xb0, (6, 2))]:
+            self.assertLess(reset.index(event), reset.index((0x90, (60, 127))))
+        self.assertNotIn((1, 20, 0x80, (60, 0)), events)
+
+    def test_disagreeing_tracks_omit_loop_metadata(self):
+        # Track 0 repeats every 12 ticks. Track 1 starts alongside it and repeats every 24.
+        commands = bytes([0xfe, 3, 0, 0x93, 1, 15, 0, 0, 60, 127, 12, 0x94, 8, 0, 0,
+                          61, 127, 24, 0x94, 15, 0, 0])
+        events = read_midi(self.invoke("export-midi", commands, "conflict.mid"))
+        self.assertFalse(any(s & 0xf0 == 0xb0 and v[0] in (116, 117) for _, _, s, v in events))
+        wave = self.invoke("render", commands, "conflict.wav", "--rate", "8000", "--max-seconds", "1")
+        riff, = riff_chunks(wave)
+        self.assertEqual(riff[0], b"RIFF")
+        self.assertNotIn(b"smpl", dict(riff_chunks(riff[1][4:])))
+
+    def test_soundfont_links_samples_and_drum_preset(self):
+        commands = bytes([0x81, 2, 60, 127, 12, 61, 127, 12, 0xff])
+        result = self.invoke("export-sf2", commands, "bank.sf2", drum=True)
+        riff, = riff_chunks(result)
+        self.assertEqual((riff[0], riff[1][:4]), (b"RIFF", b"sfbk"))
+        lists = {}
+        for tag, data in riff_chunks(riff[1][4:]):
+            self.assertEqual(tag, b"LIST")
+            lists[data[:4]] = dict(riff_chunks(data[4:]))
+
+        tables = lists[b"pdta"]
+        self.assertEqual(list(tables), [b"phdr", b"pbag", b"pmod", b"pgen", b"inst",
+                                       b"ibag", b"imod", b"igen", b"shdr"])
+        presets = list(struct.iter_unpack("<20s3H3I", tables[b"phdr"]))
+        self.assertEqual([(row[1], row[2], row[3]) for row in presets[:-1]],
+                         [(0, 0, 0), (1, 0, 1), (2, 0, 2), (2, 128, 3)])
+        self.assertEqual(presets[-1][0][:3], b"EOP")
+        preset_gens = list(struct.iter_unpack("<HH", tables[b"pgen"]))
+        self.assertEqual(preset_gens, [(41, 0), (41, 1), (41, 2), (41, 2), (0, 0)])
+
+        instruments = list(struct.iter_unpack("<20sH", tables[b"inst"]))
+        self.assertEqual([row[1] for row in instruments], [0, 1, 2, 4])
+        bags = list(struct.iter_unpack("<HH", tables[b"ibag"]))
+        generators = list(struct.iter_unpack("<HH", tables[b"igen"]))
+        self.assertEqual([generators[a[0]] for a in bags[2:-1]],
+                         [(43, 60 | (60 << 8)), (43, 61 | (61 << 8))])
+        self.assertEqual([generators[b[0] - 1] for b in bags[1:]],
+                         [(53, 0), (53, 1), (53, 2), (53, 0)])
+        samples = list(struct.iter_unpack("<20s5IBbHH", tables[b"shdr"]))
+        self.assertEqual(len(samples), 4)
+        pcm = lists[b"sdta"][b"smpl"]
+        for _, start, end, loop_start, loop_end, _, _, _, _, kind in samples[:-1]:
+            self.assertEqual(kind, 1)
+            self.assertGreaterEqual(loop_start - start, 8)
+            self.assertGreaterEqual(loop_end - loop_start, 32)
+            self.assertGreaterEqual(end - loop_end, 8)
+            self.assertEqual(pcm[2 * end:2 * (end + 46)], bytes(92))
+        self.assertEqual(samples[0][5], 8000)
+        midi = read_midi(self.invoke("export-midi", commands, "drums.mid", drum=True))
+        self.assertEqual([event[3][0] for event in midi if event[2] == 0x99], [60, 61])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

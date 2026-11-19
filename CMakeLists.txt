@@ -28,7 +28,8 @@ target_compile_features(ds_studio_core PUBLIC cxx_std_17)
 target_include_directories(ds_studio_core PUBLIC src)
 ds_studio_configure(ds_studio_core)
 
-add_executable(ds-studio main.cpp src/catalog_json.cpp src/render_wav.cpp)
+add_executable(ds-studio main.cpp src/catalog_json.cpp src/audio_output.cpp src/render_wav.cpp
+  src/export_midi.cpp src/export_sf2.cpp)
 target_link_libraries(ds-studio PRIVATE ds_studio_core)
 ds_studio_configure(ds-studio)
 
@@ -40,5 +41,8 @@ if(BUILD_TESTING)
             "$<TARGET_FILE:ds-studio>")
   add_test(NAME sequence_render
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/render_test.py"
+            "$<TARGET_FILE:ds-studio>")
+  add_test(NAME audio_exports
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/export_test.py"
             "$<TARGET_FILE:ds-studio>")
 endif()

@@ -166,13 +166,14 @@ void read_program(std::vector<Zone>& zones, Payload bank, unsigned type, std::si
     }
 }
 
-void read_bank(SequenceInputs& result, const OpenSdat& archive, const Asset& asset) {
+void read_bank(SequenceInputs& result, const OpenSdat& archive, const Asset& asset, bool decode_samples) {
     const auto bank = nitro_payload(archive, asset, 60);
     const auto count = bank.le32(56);
     if (count > (bank.size - 60) / 4) {
         malformed("SBNK program table exceeds DATA");
     }
     result.programs.resize(count);
+    result.percussion_programs.resize(count);
     std::array<const Asset*, 4> waves{};
     for (std::size_t slot = 0; slot < waves.size(); ++slot) {
         if (const auto id = asset.wave_archive_ids[slot]) {
@@ -194,6 +195,8 @@ void read_bank(SequenceInputs& result, const OpenSdat& archive, const Asset& ass
         }
         auto& zones = result.programs[i];
         read_program(zones, bank, type, at);
+        result.percussion_programs[i] = type == 16;
+        if (!decode_samples) continue;
         for (auto& zone : zones) {
             if (zone.type != 1 || zone.wave_slot >= waves.size()) {
                 continue;
@@ -225,7 +228,7 @@ void read_bank(SequenceInputs& result, const OpenSdat& archive, const Asset& ass
 }
 
 SequenceInputs load_sequence(const std::filesystem::path& path, std::uint32_t index,
-                             std::optional<std::uint32_t> effect) {
+                             std::optional<std::uint32_t> effect, bool decode_samples) {
     const auto archive = open_sdat(path);
     const auto kind = effect ? AssetKind::sequence_archive : AssetKind::sequence;
     const auto* asset = find_asset(archive.catalog, kind, index);
@@ -261,8 +264,22 @@ SequenceInputs load_sequence(const std::filesystem::path& path, std::uint32_t in
     if (!bank) {
         throw std::invalid_argument("Sequence has no usable SBNK reference");
     }
-    read_bank(result, archive, *bank);
+    read_bank(result, archive, *bank, decode_samples);
     return result;
+}
+
+SequenceInputs load_bank(const std::filesystem::path& path, std::uint32_t index) {
+    const auto archive = open_sdat(path);
+    const auto* bank = find_asset(archive.catalog, AssetKind::bank, index);
+    if (!bank) throw std::invalid_argument("No SBNK with the requested INFO index");
+    SequenceInputs result;
+    read_bank(result, archive, *bank, true);
+    return result;
+}
+
+double envelope_seconds(unsigned value, double slow_seconds) {
+    const double inverse = (127 - std::min(value, 127u)) / 127.0;
+    return slow_seconds * inverse * inverse;
 }
 
 }
