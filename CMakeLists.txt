@@ -24,6 +24,7 @@ add_library(ds_studio_core STATIC
   src/sequence_inputs.cpp
   src/sequence_player.cpp
   src/stream_decoder.cpp
+  src/piano_roll.cpp
 )
 target_compile_features(ds_studio_core PUBLIC cxx_std_17)
 target_include_directories(ds_studio_core PUBLIC src)

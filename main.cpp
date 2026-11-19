@@ -1,9 +1,11 @@
 #include "catalog_json.h"
 #include "export_midi.h"
 #include "export_sf2.h"
+#include "piano_roll.h"
 #include "render_wav.h"
 #include "sdat_catalog.h"
 
+#include <iomanip>
 #include <iostream>
 #include <limits>
 #include <optional>
@@ -125,6 +127,34 @@ int midi(int argc, Char* argv[]) {
 }
 
 template <typename Char>
+int roll(int argc, Char* argv[]) {
+    std::optional<std::uint32_t> effect;
+    for (int i = 4; i < argc; ++i) {
+        if (std::filesystem::path(argv[i]) == "--effect" && i + 1 < argc) {
+            effect = read_number(argv[++i]);
+        } else {
+            throw std::invalid_argument("Unknown roll option or missing option value");
+        }
+    }
+    const auto roll = ds_studio::build_piano_roll(argv[2], read_number(argv[3]), effect);
+    std::cout << std::setprecision(9) << "{\"seconds\":" << roll.seconds
+              << ",\"loop_start\":" << roll.loop_start << ",\"loop_end\":" << roll.loop_end
+              << ",\"parts\":" << roll.parts << ",\"key_low\":" << roll.key_low
+              << ",\"key_high\":" << roll.key_high
+              << ",\"state\":\"" << ds_studio::playback_state_name(roll.state)
+              << "\",\"limited\":" << (roll.limited ? "true" : "false") << ",\"notes\":[";
+    const char* separator = "";
+    for (const auto& note : roll.notes) {
+        std::cout << separator << '[' << note.start << ',' << note.end << ',' << note.key << ','
+                  << note.part << ',' << note.velocity << ',' << (note.drum ? 1 : 0) << ']';
+        separator = ",";
+    }
+    std::cout << "]}\n";
+    std::cout.flush();
+    return std::cout ? 0 : 1;
+}
+
+template <typename Char>
 int run(int argc, Char* argv[]) {
     try {
         if (argc >= 2) {
@@ -142,6 +172,9 @@ int run(int argc, Char* argv[]) {
                 ds_studio::render_stream_wav(argv[2], read_number(argv[3]), argv[4]);
                 std::cerr << "Rendered stream\n";
                 return 0;
+            }
+            if (argc >= 4 && command == "roll") {
+                return roll(argc, argv);
             }
             if (argc == 5 && command == "export-sf2") {
                 const auto report = ds_studio::export_sf2(argv[2], read_number(argv[3]), argv[4]);
@@ -162,7 +195,8 @@ int run(int argc, Char* argv[]) {
                      "       ds-studio export-midi <file.sdat> <INFO index> <new.mid>"
                      " [--effect <SSAR entry>] [--max-ticks <ticks>] [--no-loop-markers]\n"
                      "       ds-studio export-sf2 <file.sdat> <SBNK INFO index> <new.sf2>\n"
-                     "       ds-studio render-stream <file.sdat> <STRM INFO index> <new.wav>\n";
+                     "       ds-studio render-stream <file.sdat> <STRM INFO index> <new.wav>\n"
+                     "       ds-studio roll <file.sdat> <INFO index> [--effect <SSAR entry>]\n";
         return 2;
     } catch (const ds_studio::CatalogError& error) {
         std::cerr << ds_studio::error_name(error.code()) << ": " << error.what() << '\n';
