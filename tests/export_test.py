@@ -103,6 +103,30 @@ class ExportTest(unittest.TestCase):
         self.assertEqual([event[1] for event in events if event[2] == 0x90], [0, 12])
         self.assertFalse(any(s == 0xb0 and v[0] in (116, 117) for _, _, s, v in events))
 
+    def test_shared_command_tail_does_not_cut_off_another_track(self):
+        commands = bytes([0xfe, 3, 0, 0x93, 1, 12, 0, 0, 60, 127, 6, 0xff,
+                          0x80, 12, 0x94, 8, 0, 0])
+        events = read_midi(self.invoke("export-midi", commands, "shared-tail.mid"))
+        self.assertEqual([(track, tick) for track, tick, status, _ in events
+                          if status & 0xf0 == 0x90], [(1, 0), (2, 12)])
+        self.assertIn((2, 18, 0x81, (60, 0)), events)
+        self.assertFalse(any(s & 0xf0 == 0xb0 and v[0] in (116, 117) for _, _, s, v in events))
+
+    def test_reopened_track_restores_midi_channel_defaults(self):
+        first = bytes([0x81, 1, 0xc0, 0, 0xc1, 80, 0xd5, 32, 0xc4, 64, 0xc5, 12,
+                       0xc7, 0, 60, 127, 20, 0xff])
+        root = bytes([0xfe, 3, 0, 0x93, 1, 16, 0, 0, 0x80, 12,
+                      0x93, 1, 16 + len(first), 0, 0, 0xff])
+        events = read_midi(self.invoke("export-midi", root + first + bytes([60, 127, 24, 0xff]),
+                                       "reopened.mid"))
+        reset = [(status, values) for track, tick, status, values in events
+                 if track == 1 and tick == 12]
+        self.assertIn((0x80, (60, 0)), reset)
+        for event in [(0xc0, (0,)), (0xb0, (7, 127)), (0xb0, (10, 64)), (0xb0, (11, 127)),
+                      (0xe0, (0, 64)), (0xb0, (6, 2))]:
+            self.assertLess(reset.index(event), reset.index((0x90, (60, 127))))
+        self.assertNotIn((1, 20, 0x80, (60, 0)), events)
+
     def test_disagreeing_tracks_omit_loop_metadata(self):
         # Track 0 repeats every 12 ticks. Track 1 starts alongside it and repeats every 24.
         commands = bytes([0xfe, 3, 0, 0x93, 1, 15, 0, 0, 60, 127, 12, 0x94, 8, 0, 0,

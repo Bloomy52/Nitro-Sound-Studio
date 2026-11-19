@@ -90,7 +90,9 @@ std::array<Channel, 16> assign_channels(const detail::SequenceTrace& trace, Midi
     for (const auto& event : trace.events) {
         if (!before_end(event, trace)) continue;
         const auto id = event.track;
-        if (event.kind == EventKind::program) {
+        if (event.kind == EventKind::track_reset) {
+            program[id] = 0;
+        } else if (event.kind == EventKind::program) {
             program[id] = event.value;
         } else if (event.kind == EventKind::note) {
             channels[id].active = true;
@@ -134,6 +136,15 @@ void program(Track& track, std::uint32_t tick, unsigned channel, unsigned patch)
     add(track, tick, {0xc0 | channel, patch % 128});
 }
 
+void bend_range(Track& track, std::uint32_t tick, unsigned control, unsigned range) {
+    add(track, tick, {control, 101, 0});
+    add(track, tick, {control, 100, 0});
+    add(track, tick, {control, 6, range});
+    add(track, tick, {control, 38, 0});
+    add(track, tick, {control, 101, 127});
+    add(track, tick, {control, 100, 127});
+}
+
 void channel_event(Track& track, const detail::SequenceEvent& event, unsigned channel,
                    std::uint32_t end, unsigned sequence_volume) {
     const auto time = event.tick;
@@ -161,12 +172,16 @@ void channel_event(Track& track, const detail::SequenceEvent& event, unsigned ch
         break;
     }
     case EventKind::bend_range:
-        add(track, time, {control, 101, 0});
-        add(track, time, {control, 100, 0});
-        add(track, time, {control, 6, value});
-        add(track, time, {control, 38, 0});
-        add(track, time, {control, 101, 127});
-        add(track, time, {control, 100, 127});
+        bend_range(track, time, control, value);
+        break;
+    case EventKind::track_reset:
+        add(track, time, {control, 123, 0});
+        program(track, time, channel, 0);
+        add(track, time, {control, 7, sequence_volume});
+        add(track, time, {control, 10, 64});
+        add(track, time, {control, 11, 127});
+        add(track, time, {0xe0 | channel, 0, 64});
+        bend_range(track, time, control, 2);
         break;
     case EventKind::tempo:
     case EventKind::master_volume:
@@ -220,7 +235,18 @@ MidiExportReport export_midi(const std::filesystem::path& archive, std::uint32_t
         program(track, 0, channel.number, 0);
         add(track, 0, {0xb0 | channel.number, 7, sequence_volume});
     }
-    for (const auto& event : trace.events) {
+    // A note-off from an earlier invocation must not terminate a note on the reopened channel.
+    std::vector<std::uint32_t> note_limits(trace.events.size(), end);
+    std::array<std::uint32_t, 16> next_reset;
+    next_reset.fill(end);
+    for (std::size_t i = trace.events.size(); i > 0; --i) {
+        const auto& event = trace.events[i - 1];
+        if (!before_end(event, trace)) continue;
+        note_limits[i - 1] = next_reset[event.track];
+        if (event.kind == EventKind::track_reset) next_reset[event.track] = event.tick;
+    }
+    for (std::size_t i = 0; i < trace.events.size(); ++i) {
+        const auto& event = trace.events[i];
         if (!before_end(event, trace)) continue;
         const auto channel = channels[event.track];
         if (event.kind == EventKind::tempo) {
@@ -229,7 +255,7 @@ MidiExportReport export_midi(const std::filesystem::path& archive, std::uint32_t
             const auto volume = event.value * 129;
             add(conductor, event.tick, {0xf0, 7, 0x7f, 0x7f, 4, 1, volume & 127, volume >> 7, 0xf7});
         } else if (channel.active) {
-            channel_event(tracks[event.track], event, channel.number, end, sequence_volume);
+            channel_event(tracks[event.track], event, channel.number, note_limits[i], sequence_volume);
         }
     }
 

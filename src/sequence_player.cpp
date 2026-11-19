@@ -19,7 +19,47 @@ constexpr std::size_t trace_event_limit = 250000;
 struct Visit {
     std::uint64_t frame = 0;
     std::uint64_t tick = unvisited;
-    unsigned track = 0;
+    std::uint64_t key = 0;
+    std::uint64_t generation = 0;
+};
+
+// Reserve history before playback so recording a shared command tail never allocates.
+class VisitHistory {
+public:
+    explicit VisitHistory(std::size_t bytes) {
+        constexpr std::size_t maximum = 1u << 18;
+        const auto requested = std::min(bytes, maximum / 4) * 4;
+        std::size_t capacity = 32;
+        while (capacity < requested) capacity *= 2;
+        slots_.resize(capacity);
+    }
+
+    Visit* find(unsigned track, std::size_t address) noexcept {
+        const auto key = (static_cast<std::uint64_t>(address) << 4) | track;
+        const auto mask = slots_.size() - 1;
+        const auto hash = key * 0x9e3779b97f4a7c15ull;
+        auto index = static_cast<std::size_t>(hash ^ (hash >> 32)) & mask;
+        for (unsigned probe = 0; probe < 32; ++probe, index = (index + 1) & mask) {
+            auto& visit = slots_[index];
+            if (visit.tick == unvisited || visit.key == key) return &visit;
+        }
+        return nullptr;
+    }
+
+    bool remember(unsigned track, std::size_t address, std::uint64_t generation,
+                  std::uint64_t frame, std::uint64_t tick) noexcept {
+        auto* visit = find(track, address);
+        if (!visit || (visit->tick == unvisited && count_ == slots_.size() / 2)) return false;
+        if (visit->tick == unvisited) ++count_;
+        if (visit->tick == unvisited || visit->generation != generation) {
+            *visit = {frame, tick, (static_cast<std::uint64_t>(address) << 4) | track, generation};
+        }
+        return true;
+    }
+
+private:
+    std::vector<Visit> slots_;
+    std::size_t count_ = 0;
 };
 
 enum class StackKind { call, loop };
@@ -131,7 +171,7 @@ struct SequencePlayer::Impl {
     detail::SequenceInputs input;
     unsigned sample_rate;
     unsigned tick_threshold;
-    std::vector<Visit> visits;
+    VisitHistory visits;
     std::array<Track, track_count> tracks{};
     std::array<Voice, 16> voices{};
     PlaybackReport status;
@@ -141,6 +181,7 @@ struct SequencePlayer::Impl {
     std::uint16_t track_mask = 0xffff;
     bool sequence_ended = false;
     std::array<bool, track_count> started{};
+    std::array<std::uint64_t, track_count> generations{};
     std::array<std::uint64_t, track_count> ended{};
     std::array<std::optional<ExportLoop>, track_count> repeats{};
     bool ambiguous_repeat = false;
@@ -149,10 +190,15 @@ struct SequencePlayer::Impl {
 
     void start_track(unsigned id, std::size_t pc) noexcept {
         auto& track = tracks[id];
-        if (started[id]) ambiguous_repeat = true;
+        if (started[id]) {
+            ambiguous_repeat = true;
+            ++generations[id];
+            event(id, detail::EventKind::track_reset, 0);
+        }
         started[id] = true;
         track = Track{};
         track.active = true;
+        ended[id] = unvisited;
         track.pc = pc;
         track.ready = status.ticks;
         track.priority = input.priority + 64;
@@ -293,18 +339,18 @@ struct SequencePlayer::Impl {
     }
 
     void repeat(unsigned id, std::size_t target, bool exportable) noexcept {
-        const auto previous = visits[target];
-        if (previous.tick >= status.ticks) return;
+        const auto* previous = visits.find(id, target);
+        if (!previous || previous->generation != generations[id] || previous->tick >= status.ticks) return;
         if (!first_repeat_tick) first_repeat_tick = status.ticks;
-        if (previous.track != id || !exportable) {
+        if (!exportable) {
             ambiguous_repeat = true;
             return;
         }
         if (!repeats[id]) {
-            repeats[id] = ExportLoop{previous.frame, status.frames, previous.tick, status.ticks, id};
+            repeats[id] = ExportLoop{previous->frame, status.frames, previous->tick, status.ticks, id};
         }
-        if (id == 0 && !status.loop && previous.frame < status.frames) {
-            status.loop = LoopObservation{previous.frame, status.frames};
+        if (id == 0 && !status.loop && previous->frame < status.frames) {
+            status.loop = LoopObservation{previous->frame, status.frames};
         }
     }
 
@@ -489,8 +535,8 @@ struct SequencePlayer::Impl {
                     stop(PlaybackState::malformed_sequence, id, address);
                     return;
                 }
-                if (visits[address].tick == unvisited) {
-                    visits[address] = {status.frames, status.ticks, id};
+                if (!visits.remember(id, address, generations[id], status.frames, status.ticks)) {
+                    ambiguous_repeat = true;
                 }
                 if (!execute(id, opcode, address)) {
                     stop(PlaybackState::malformed_sequence, id, address);
