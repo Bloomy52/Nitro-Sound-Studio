@@ -215,7 +215,13 @@ void read_bank(SequenceInputs& result, const OpenSdat& archive, const Asset& ass
                 zone.sample = existing->second;
                 continue;
             }
-            auto sample = decode_wave(archive, wave);
+            Sample sample;
+            try {
+                sample = decode_wave(archive, wave);
+            } catch (const CatalogError&) {
+                // An unusable wave only silences the notes that use it.
+                continue;
+            }
             if (!sample.pcm.empty()) {
                 zone.sample = result.samples.size();
                 decoded.emplace(key, *zone.sample);

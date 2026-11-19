@@ -10,7 +10,7 @@ import wave
 from catalog_test import CLI, assemble_archive, block, nitro_file, record_section
 
 
-def archive(commands, drum=False):
+def archive(commands, drum=False, bad_loop=False):
     # Three single-zone instruments use PCM, square wave, and noise respectively.
     envelope = (60, 127, 127, 127, 127, 64)
     pcm = struct.pack("<HH6B", 0, 0, *envelope)
@@ -20,7 +20,9 @@ def archive(commands, drum=False):
     pointers = b"".join(struct.pack("<BHx", kind, 72 + i * 10)
                         for i, kind in enumerate((1, 2, 16 if drum else 3)))
     bank = nitro_file(b"SBNK", block(b"DATA", bytes(32) + struct.pack("<I", 3) + pointers + zones))
-    sample = struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 1) + bytes([64, 64, 64, 64])
+    # A bad loop starts at the end of the decoded data.
+    sample = (struct.pack("<BBHHHI", 0, 1, 8000, 2094, 1, 0) if bad_loop
+              else struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 1)) + bytes([64, 64, 64, 64])
     swar = nitro_file(b"SWAR", block(b"DATA", bytes(32) + struct.pack("<II", 1, 64) + sample))
     sequence = nitro_file(b"SSEQ", block(b"DATA", struct.pack("<I", 28) + commands))
     info = record_section(b"INFO", [
@@ -66,6 +68,14 @@ class RenderTest(unittest.TestCase):
                                      (2, 2, 8000))
                     self.assertEqual(output.getnframes(), expected_frames)
                     self.assertTrue(any(output.readframes(expected_frames)))
+
+    def test_unusable_wave_does_not_fail_the_bank(self):
+        self.source.write_bytes(archive(bytes([60, 127, 12, 0xFF]), bad_loop=True))
+        path = self.directory / "bad.wav"
+        result = subprocess.run([str(CLI), "render", str(self.source), "0", str(path),
+                                 "--rate", "8000", "--max-seconds", "1"], capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"missing or unsupported instruments: 1", result.stderr)
 
     def test_time_limit_and_existing_output(self):
         commands = bytes([60, 127, 12, 0x94, 0, 0, 0])
