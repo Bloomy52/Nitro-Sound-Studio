@@ -307,3 +307,5 @@ cython_debug/
 
 ### Project Specific Gitignore
 test_sdats/
+# Leave the catalog file ignored as I have limits. Don't commit it.
+.github/workflows/catalog.yml
