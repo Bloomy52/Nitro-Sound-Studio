@@ -6,6 +6,8 @@
 
 #include <iostream>
 #include <limits>
+#include <optional>
+#include <stdexcept>
 #include <string_view>
 
 namespace {
