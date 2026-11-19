@@ -77,7 +77,7 @@ struct Asset {
     std::optional<std::uint8_t> channel_priority;
 };
 
-struct SequencePlayer {
+struct SequencePlayerInfo {
     std::uint16_t max_sequences;
     std::uint16_t channel_mask;
     std::uint32_t heap_size;
@@ -95,7 +95,7 @@ struct StreamPlayer {
 
 struct Metadata {
     NamedIndex name;
-    std::variant<SequencePlayer, std::vector<GroupMember>, StreamPlayer> value;
+    std::variant<SequencePlayerInfo, std::vector<GroupMember>, StreamPlayer> value;
 };
 
 struct Diagnostic {
