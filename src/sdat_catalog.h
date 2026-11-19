@@ -73,6 +73,8 @@ struct Asset {
     std::optional<FileRange> event_data;
     std::vector<SequenceArchiveEntry> sequences;
     std::vector<Wave> waves;
+    std::optional<std::uint8_t> volume;
+    std::optional<std::uint8_t> channel_priority;
 };
 
 struct SequencePlayer {
@@ -111,5 +113,12 @@ struct Catalog {
 };
 
 Catalog inspect_sdat(const std::filesystem::path& path);
+
+struct OpenSdat {
+    std::vector<std::uint8_t> bytes;
+    Catalog catalog;
+};
+
+OpenSdat open_sdat(const std::filesystem::path& path);
 
 }

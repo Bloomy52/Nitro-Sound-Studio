@@ -1,0 +1,541 @@
+#include "sequence_player.h"
+#include "sequence_inputs.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <utility>
+
+namespace ds_studio {
+namespace {
+
+constexpr unsigned track_count = 16;
+constexpr auto unvisited = std::numeric_limits<std::uint64_t>::max();
+constexpr double signal_scale = 8192.0;
+
+enum class StackKind { call, loop };
+struct StackEntry {
+    StackKind kind;
+    std::size_t address;
+    unsigned remaining;
+};
+
+struct Track {
+    bool active = false;
+    bool note_wait = true;
+    bool tie = false;
+    std::size_t pc = 0;
+    std::uint64_t ready = 0;
+    unsigned program = 0;
+    unsigned volume = 127;
+    unsigned expression = 127;
+    unsigned pan = 64;
+    unsigned priority = 64;
+    int transpose = 0;
+    int bend = 0;
+    unsigned bend_range = 2;
+    std::array<unsigned, 4> envelope{255, 255, 255, 255};
+    std::array<StackEntry, 3> stack{};
+    std::size_t depth = 0;
+};
+
+enum class Stage { off, attack, decay, sustain, release };
+struct Voice {
+    Stage stage = Stage::off;
+    unsigned track = 0;
+    unsigned key = 0;
+    unsigned root = 60;
+    unsigned type = 0;
+    unsigned priority = 0;
+    unsigned duty = 0;
+    unsigned pan = 64;
+    double velocity = 0;
+    double phase = 0;
+    double step = 0;
+    double level = 0;
+    double sustain = 0;
+    double attack = 0;
+    double decay = 0;
+    double release = 0;
+    double release_step = 0;
+    std::uint64_t off_tick = unvisited;
+    const detail::Sample* sample = nullptr;
+    unsigned noise = 0x7fff;
+    bool tied = false;
+
+    void begin_release() {
+        if (stage != Stage::off && stage != Stage::release) {
+            stage = Stage::release;
+            release_step = std::max(level, 0.000001) * release;
+            tied = false;
+        }
+    }
+
+    void advance_envelope() {
+        switch (stage) {
+        case Stage::attack:
+            level = std::min(1.0, level + attack);
+            if (level == 1.0) stage = Stage::decay;
+            break;
+        case Stage::decay:
+            level = std::max(sustain, level - decay);
+            if (level == sustain) stage = Stage::sustain;
+            break;
+        case Stage::release:
+            level -= release_step;
+            if (level <= 0.0) stage = Stage::off;
+            break;
+        case Stage::off:
+        case Stage::sustain:
+            break;
+        }
+    }
+};
+
+unsigned midi_value(unsigned value) {
+    return std::min(value, 127u);
+}
+
+int signed_byte(unsigned value) {
+    return value < 128 ? static_cast<int>(value) : static_cast<int>(value) - 256;
+}
+
+// Monotone, bounded ADSR approximation. Exact Nitro attenuation curves are a separate fidelity target.
+double envelope_step(unsigned value, unsigned rate, double slow_seconds) {
+    const double inverse = (127 - midi_value(value)) / 127.0;
+    return 1.0 / (1.0 + rate * slow_seconds * inverse * inverse);
+}
+
+std::int16_t pcm16(double value) {
+    return static_cast<std::int16_t>(std::clamp(value * signal_scale, -32768.0, 32767.0));
+}
+
+}
+
+struct SequencePlayer::Impl {
+    Impl(detail::SequenceInputs source, unsigned rate)
+        : input(std::move(source)), sample_rate(rate), tick_threshold(60u * rate),
+          root_visits(input.commands.size(), unvisited) {
+        start_track(0, input.start);
+    }
+
+    detail::SequenceInputs input;
+    unsigned sample_rate;
+    unsigned tick_threshold;
+    std::vector<std::uint64_t> root_visits;
+    std::array<Track, track_count> tracks{};
+    std::array<Voice, 16> voices{};
+    PlaybackReport status;
+    unsigned tempo = 120;
+    unsigned master_volume = 127;
+    unsigned tick_phase = 0;
+    std::uint16_t track_mask = 0xffff;
+    bool sequence_ended = false;
+
+    void start_track(unsigned id, std::size_t pc) noexcept {
+        auto& track = tracks[id];
+        track = Track{};
+        track.active = true;
+        track.pc = pc;
+        track.ready = status.ticks;
+        track.priority = input.priority + 64;
+    }
+
+    void stop(PlaybackState state, unsigned id, std::size_t address) noexcept {
+        status.state = state;
+        status.stop_offset = address;
+        status.stop_track = id;
+    }
+
+    bool read_value(Track& track, unsigned count, unsigned& value) noexcept {
+        if (count > input.commands.size() - track.pc) return false;
+        value = 0;
+        for (unsigned shift = 0; count != 0; --count, shift += 8) {
+            value |= static_cast<unsigned>(input.commands[track.pc++]) << shift;
+        }
+        return true;
+    }
+
+    bool read_vlq(Track& track, unsigned& value) noexcept {
+        value = 0;
+        for (unsigned i = 0; i < 4; ++i) {
+            unsigned byte = 0;
+            if (!read_value(track, 1, byte)) return false;
+            value = (value << 7) | (byte & 127);
+            if (byte < 128) return true;
+        }
+        return false;
+    }
+
+    void tune(Voice& voice) noexcept {
+        const auto& track = tracks[voice.track];
+        const double semitones = static_cast<int>(voice.key) - static_cast<int>(voice.root)
+            + track.bend * (track.bend_range / 128.0);
+        const double base = voice.sample ? voice.sample->rate : 261.625565 * 8.0;
+        // One source step cannot be faster than the DS sound timer clock.
+        voice.step = std::min(base * std::exp2(semitones / 12.0), 16756991.0) / sample_rate;
+    }
+
+    void release_track(unsigned id) noexcept {
+        for (auto& voice : voices) {
+            if (voice.track == id) voice.begin_release();
+        }
+    }
+
+    void refresh_pitch(unsigned id) noexcept {
+        for (auto& voice : voices) {
+            if (voice.stage != Stage::off && voice.track == id) tune(voice);
+        }
+    }
+    Voice* choose_voice(unsigned type, unsigned priority) noexcept {
+        // PCM prefers the unrestricted channels. Tone and noise use their hardware channel ranges.
+        const unsigned first = type == 1 ? 0 : type == 2 ? 8 : 14;
+        const unsigned end = type == 2 ? 14 : 16;
+        Voice* victim = nullptr;
+        for (unsigned i = first; i < end; ++i) {
+            auto& candidate = voices[i];
+            if (candidate.stage == Stage::off) return &candidate;
+            if (!victim || candidate.priority < victim->priority
+                || (candidate.priority == victim->priority
+                    && candidate.level * candidate.velocity < victim->level * victim->velocity)) {
+                victim = &candidate;
+            }
+        }
+        return victim && victim->priority <= priority ? victim : nullptr;
+    }
+
+    void note_on(unsigned id, unsigned key, unsigned velocity, unsigned duration) noexcept {
+        const auto& track = tracks[id];
+        key = static_cast<unsigned>(std::clamp(static_cast<int>(key) + track.transpose, 0, 127));
+        if (track.tie) {
+            for (auto& voice : voices) {
+                if (voice.stage != Stage::off && voice.track == id && voice.tied) {
+                    voice.key = key;
+                    voice.velocity = midi_value(velocity) / 127.0;
+                    tune(voice);
+                    return;
+                }
+            }
+        }
+        if (track.program >= input.programs.size()) {
+            ++status.missing_notes;
+            return;
+        }
+        const auto& zones = input.programs[track.program];
+        const auto found = std::find_if(zones.begin(), zones.end(),
+            [key](const detail::Zone& zone) { return key >= zone.low_key && key <= zone.high_key; });
+        if (found == zones.end() || found->type < 1 || found->type > 3
+            || (found->type == 1 && !found->sample)) {
+            ++status.missing_notes;
+            return;
+        }
+        auto* voice = choose_voice(found->type, track.priority);
+        if (!voice) {
+            ++status.rejected_notes;
+            return;
+        }
+
+        *voice = Voice{};
+        voice->stage = Stage::attack;
+        voice->track = id;
+        voice->key = key;
+        voice->root = found->type == 1 ? midi_value(found->root_key) : 60;
+        voice->type = found->type;
+        voice->priority = track.priority;
+        voice->duty = found->wave_id & 7;
+        voice->pan = midi_value(found->pan);
+        voice->velocity = midi_value(velocity) / 127.0;
+        voice->sample = found->sample ? &input.samples[*found->sample] : nullptr;
+        voice->tied = track.tie;
+        if (!track.tie && duration != 0) voice->off_tick = status.ticks + duration;
+
+        auto envelope = found->envelope;
+        for (std::size_t stage = 0; stage < envelope.size(); ++stage) {
+            if (track.envelope[stage] != 255) envelope[stage] = track.envelope[stage];
+        }
+        voice->attack = envelope_step(envelope[0], sample_rate, 1.0);
+        voice->decay = envelope_step(envelope[1], sample_rate, 2.0);
+        voice->sustain = midi_value(envelope[2]) / 127.0;
+        voice->release = envelope_step(envelope[3], sample_rate, 2.0);
+        tune(*voice);
+    }
+
+    void repeat(unsigned id, std::size_t target) noexcept {
+        if (id != 0 || status.loop) return;
+        const auto previous = root_visits[target];
+        if (previous != unvisited && previous < status.frames) {
+            status.loop = LoopObservation{previous, status.frames};
+        }
+    }
+
+    bool control_flow(unsigned id, unsigned opcode, unsigned operand, std::size_t address) noexcept {
+        auto& track = tracks[id];
+        if (opcode == 0x94 || opcode == 0x95) {
+            if (operand >= input.commands.size()) return false;
+            if (opcode == 0x95) {
+                if (track.depth == track.stack.size()) return false;
+                track.stack[track.depth++] = {StackKind::call, track.pc, 0};
+            } else if (operand <= address) {
+                repeat(id, operand);
+            }
+            track.pc = operand;
+            return true;
+        }
+        if (opcode == 0xd4) {
+            if (track.depth == track.stack.size()) return false;
+            track.stack[track.depth++] = {StackKind::loop, track.pc, operand};
+            return true;
+        }
+        if (track.depth == 0) return false;
+        auto& top = track.stack[track.depth - 1];
+        if (opcode == 0xfd && top.kind == StackKind::call) {
+            track.pc = top.address;
+            --track.depth;
+            return true;
+        }
+        if (opcode == 0xfc && top.kind == StackKind::loop) {
+            if (top.remaining == 0) {
+                if (top.address >= input.commands.size()) return false;
+                repeat(id, top.address);
+                track.pc = top.address;
+            } else if (--top.remaining != 0) {
+                track.pc = top.address;
+            } else {
+                --track.depth;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    bool execute(unsigned id, unsigned opcode, std::size_t address) noexcept {
+        auto& track = tracks[id];
+        unsigned value = 0;
+        if (opcode < 0x80) {
+            unsigned duration = 0;
+            if (!read_value(track, 1, value) || !read_vlq(track, duration)) return false;
+            if (duration == 0) ++status.zero_length_notes;
+            note_on(id, opcode, value, duration);
+            if (track.note_wait) track.ready = status.ticks + duration;
+            return true;
+        }
+        switch (opcode) {
+        case 0x80:
+        case 0x81:
+            if (!read_vlq(track, value)) return false;
+            if (opcode == 0x80) track.ready = status.ticks + value;
+            else track.program = value;
+            return true;
+        case 0x93: {
+            unsigned target = 0;
+            if (!read_value(track, 1, value) || !read_value(track, 3, target)
+                || value == 0 || value >= tracks.size() || target >= input.commands.size()) return false;
+            if ((track_mask & (1u << value)) != 0 && !tracks[value].active) {
+                release_track(value);
+                // Later tracks can run on this tick, earlier tracks on the next one.
+                start_track(value, target);
+            }
+            return true;
+        }
+        case 0x94: case 0x95:
+            return read_value(track, 3, value) && control_flow(id, opcode, value, address);
+        case 0xd4:
+            return read_value(track, 1, value) && control_flow(id, opcode, value, address);
+        case 0xfc: case 0xfd:
+            return control_flow(id, opcode, 0, address);
+        case 0xfe:
+            if (!read_value(track, 2, value)) return false;
+            track_mask = static_cast<std::uint16_t>(value);
+            return true;
+        case 0xff:
+            track.active = false;
+            for (auto& voice : voices) {
+                if (voice.track == id && voice.off_tick == unvisited) voice.begin_release();
+            }
+            return true;
+        case 0xe1:
+            if (!read_value(track, 2, value) || value == 0) return false;
+            tempo = value;
+            return true;
+        default:
+            break;
+        }
+
+        if (opcode >= 0xc0 && opcode <= 0xd7) {
+            if (!read_value(track, 1, value)) return false;
+            switch (opcode) {
+            case 0xc0: track.pan = midi_value(value); break;
+            case 0xc1: track.volume = midi_value(value); break;
+            case 0xc2: master_volume = midi_value(value); break;
+            case 0xc3: track.transpose = signed_byte(value); break;
+            case 0xc4: track.bend = signed_byte(value); refresh_pitch(id); break;
+            case 0xc5: track.bend_range = midi_value(value); refresh_pitch(id); break;
+            case 0xc6: track.priority = input.priority + value; break;
+            case 0xc7: track.note_wait = value != 0; break;
+            case 0xc8:
+                release_track(id);
+                track.tie = value != 0;
+                break;
+            case 0xd0: case 0xd1: case 0xd2: case 0xd3:
+                track.envelope[opcode - 0xd0] = midi_value(value);
+                break;
+            case 0xd5: track.expression = midi_value(value); break;
+            default: ++status.unsupported[opcode]; break;
+            }
+        } else if (opcode == 0xe0 || opcode == 0xe3) {
+            if (!read_value(track, 2, value)) return false;
+            ++status.unsupported[opcode];
+        } else {
+            ++status.unsupported[opcode];
+            stop(PlaybackState::unsupported_opcode, id, address);
+        }
+        return true;
+    }
+
+    void tick() noexcept {
+        constexpr unsigned instruction_budget = 4096;
+        if (status.ticks != 0) {
+            for (auto& voice : voices) {
+                if (voice.off_tick <= status.ticks) voice.begin_release();
+            }
+        }
+        if (sequence_ended) return;
+        unsigned remaining = instruction_budget;
+        for (unsigned id = 0; id < tracks.size(); ++id) {
+            auto& track = tracks[id];
+            while (track.active && track.ready <= status.ticks) {
+                const auto address = track.pc;
+                if (remaining == 0) {
+                    stop(PlaybackState::instruction_limit, id, address);
+                    return;
+                }
+                --remaining;
+                unsigned opcode = 0;
+                if (!read_value(track, 1, opcode)) {
+                    stop(PlaybackState::malformed_sequence, id, address);
+                    return;
+                }
+                if (id == 0 && root_visits[address] == unvisited) root_visits[address] = status.frames;
+                if (!execute(id, opcode, address)) {
+                    stop(PlaybackState::malformed_sequence, id, address);
+                    return;
+                }
+                if (status.state != PlaybackState::playing) return;
+            }
+        }
+        sequence_ended = std::none_of(tracks.begin(), tracks.end(),
+            [](const Track& track) { return track.active; });
+    }
+
+    double oscillator(Voice& voice) noexcept {
+        if (!voice.sample) {
+            const auto index = static_cast<unsigned>(voice.phase);
+            const double output = voice.type == 2
+                ? (index < voice.duty + 1 && voice.duty != 7 ? 1.0 : -1.0)
+                : (voice.noise & 1 ? -1.0 : 1.0);
+            voice.phase += voice.step;
+            if (voice.type == 3) {
+                const auto advances = static_cast<unsigned>(voice.phase);
+                for (unsigned i = 0; i < advances; ++i) {
+                    voice.noise = (voice.noise >> 1) ^ ((voice.noise & 1) ? 0x6000u : 0u);
+                }
+                voice.phase -= advances;
+            } else {
+                voice.phase = std::fmod(voice.phase, 8.0);
+            }
+            return output;
+        }
+
+        const auto& sample = *voice.sample;
+        const auto at = static_cast<std::size_t>(voice.phase);
+        const auto next = at + 1 < sample.pcm.size() ? at + 1
+            : sample.loop ? sample.loop_start : at;
+        const double fraction = voice.phase - at;
+        const double output = sample.pcm[at] * (1.0 - fraction) + sample.pcm[next] * fraction;
+        voice.phase += voice.step;
+        if (voice.phase >= sample.pcm.size()) {
+            if (sample.loop) {
+                voice.phase = sample.loop_start + std::fmod(voice.phase - sample.loop_start,
+                    static_cast<double>(sample.pcm.size() - sample.loop_start));
+            } else {
+                voice.stage = Stage::off;
+            }
+        }
+        return output / 32768.0;
+    }
+
+    bool render_frame(std::int16_t* out) noexcept {
+        if (status.frames == 0) tick();
+        while (tick_phase >= tick_threshold && status.state == PlaybackState::playing) {
+            tick_phase -= tick_threshold;
+            ++status.ticks;
+            tick();
+        }
+        if (status.state != PlaybackState::playing) return false;
+
+        double left = 0;
+        double right = 0;
+        bool audible_voice = false;
+        for (auto& voice : voices) {
+            if (voice.stage == Stage::off) continue;
+            voice.advance_envelope();
+            if (voice.stage == Stage::off) continue;
+            audible_voice = true;
+            const auto& track = tracks[voice.track];
+            const double pan = std::clamp(static_cast<int>(track.pan + voice.pan) - 64, 0, 127) / 127.0;
+            const double level = voice.velocity * voice.level * track.volume * track.expression
+                * master_volume * midi_value(input.volume) / (127.0 * 127.0 * 127.0 * 127.0);
+            const double signal = oscillator(voice) * level;
+            left += signal * (1.0 - pan);
+            right += signal * pan;
+        }
+        if (sequence_ended && !audible_voice) {
+            status.state = PlaybackState::finished;
+            return false;
+        }
+        out[0] = pcm16(left);
+        out[1] = pcm16(right);
+        ++status.frames;
+        tick_phase += tempo * 48;
+        return true;
+    }
+};
+
+SequencePlayer::SequencePlayer(const std::filesystem::path& archive, std::uint32_t index,
+                               unsigned sample_rate, std::optional<std::uint32_t> effect) {
+    if (sample_rate < 8000 || sample_rate > 192000) {
+        throw std::invalid_argument("Sample rate must be between 8000 and 192000 Hz");
+    }
+    impl_ = std::make_unique<Impl>(detail::load_sequence(archive, index, effect), sample_rate);
+}
+
+SequencePlayer::~SequencePlayer() = default;
+SequencePlayer::SequencePlayer(SequencePlayer&&) noexcept = default;
+SequencePlayer& SequencePlayer::operator=(SequencePlayer&&) noexcept = default;
+
+std::size_t SequencePlayer::read_frames(std::int16_t* output, std::size_t frames) noexcept {
+    std::size_t written = 0;
+    while (written < frames && impl_->status.state == PlaybackState::playing
+           && impl_->render_frame(output + written * 2)) {
+        ++written;
+    }
+    return written;
+}
+
+const PlaybackReport& SequencePlayer::report() const noexcept {
+    return impl_->status;
+}
+
+const char* playback_state_name(PlaybackState state) {
+    switch (state) {
+    case PlaybackState::playing: return "playing";
+    case PlaybackState::finished: return "finished";
+    case PlaybackState::malformed_sequence: return "malformed_sequence";
+    case PlaybackState::unsupported_opcode: return "unsupported_opcode";
+    case PlaybackState::instruction_limit: return "instruction_limit";
+    }
+    return "unknown";
+}
+
+}
