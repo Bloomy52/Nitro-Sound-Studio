@@ -6,7 +6,7 @@ Start after owner acceptance of M0. The exact first coding deliverable is a C++1
 2. Adapt the pinned sdatxtract catalog functions and record layouts with attribution. Check section headers, offsets and lengths, size arithmetic, table count against remaining bytes before allocating, bounded string terminators, and FILE/FAT containment. Return typed errors for malformed structure. Preserve stable table IDs when records are sparse.
 3. Project names and relationships into the catalog. Use deterministic fallback names such as `SSEQ_0002` keyed by INFO index. Keep the raw optional symbol separately. Resolve bank and SWAR indices independently of file IDs. Preserve four ordered SWAR slots, including `0xffff` as an unused slot. Report dangling references and keep their raw IDs.
 4. Emit deterministic JSON with an explicit schema version, stable ordering, diagnostic codes and proper string escaping. Use a nonzero exit code for I/O or structural failure. Read archive inputs without modifying them or writing outputs beside them.
-5. Run the [fixture and comparison plan](research/TEST_INPUTS.md). Record pinned comparator versions and results. Require CTest on macOS Apple Silicon and Windows x64/MSVC and sanitizer coverage on supported local toolchains.
+5. Run the [fixture and comparison plan](../docs/research/TEST_INPUTS.md). Record pinned comparator versions and results. Require CTest on macOS Apple Silicon and Windows x64/MSVC and sanitizer coverage on supported local toolchains.
 
 **Acceptance:** Two valid synthetic fixtures agree with independently checked names, counts and relationships. Invalid cases fail predictably without partial successful JSON. Missing metadata remains inspectable where structure is valid. Repeated reads produce identical output.
 
