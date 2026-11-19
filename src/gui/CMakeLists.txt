@@ -26,3 +26,21 @@ if(NOT MSVC)
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/.rcc/qmlcache/ds-studio-gui_qmlcache_loader.cpp"
         TARGET_DIRECTORY ds-studio-gui PROPERTIES COMPILE_OPTIONS "-Wno-pedantic")
 endif()
+
+if(BUILD_TESTING)
+    # The controller on miniaudio's null device, against the synthetic archive from tests/gui_fixture.py.
+    qt_add_executable(test_studio ${PROJECT_SOURCE_DIR}/tests/test_studio.cpp)
+    target_link_libraries(test_studio PRIVATE ds_studio_gui Qt6::Test Qt6::Quick Qt6::Qml)
+    target_compile_definitions(test_studio PRIVATE
+        DS_STUDIO_QML="${CMAKE_CURRENT_SOURCE_DIR}/Studio.qml"
+        DS_STUDIO_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    if(DS_STUDIO_SANITIZERS)
+        target_link_options(test_studio PRIVATE -fsanitize=address,undefined)
+    endif()
+    add_test(NAME gui_controller
+        COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tests/run_with_fixture.py"
+                "$<TARGET_FILE:test_studio>")
+    # The window itself: the QML loads and binds to the controller with no warnings.
+    add_test(NAME gui_smoke COMMAND ds-studio-gui --smoke-test)
+    set_tests_properties(gui_controller gui_smoke PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
