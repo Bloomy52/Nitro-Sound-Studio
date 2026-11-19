@@ -47,10 +47,25 @@ if(MSVC)
   set_source_files_properties(src/miniaudio_impl.cpp PROPERTIES COMPILE_OPTIONS "/w")
 endif()
 
-add_executable(ds-studio main.cpp src/catalog_json.cpp src/audio_output.cpp src/render_wav.cpp
-  src/export_midi.cpp src/export_sf2.cpp)
-target_link_libraries(ds-studio PRIVATE ds_studio_core ds_studio_playback)
+add_library(ds_studio_export STATIC src/audio_output.cpp src/render_wav.cpp src/export_midi.cpp
+  src/export_sf2.cpp)
+target_link_libraries(ds_studio_export PUBLIC ds_studio_core)
+ds_studio_configure(ds_studio_export)
+
+add_executable(ds-studio main.cpp src/catalog_json.cpp)
+target_link_libraries(ds-studio PRIVATE ds_studio_export ds_studio_playback)
 ds_studio_configure(ds-studio)
+
+# The window: optional, needs Qt 6.5+ (Quick for the window, Widgets for the file dialogs, Test for its tests).
+option(DS_STUDIO_GUI "Build the Qt Quick window (DS Studio.app) when Qt 6 is found" ON)
+if(DS_STUDIO_GUI)
+  find_package(Qt6 6.5 QUIET COMPONENTS Core Gui Widgets Qml Quick Test)
+  if(Qt6_FOUND)
+    set(DS_STUDIO_HAVE_GUI ON)
+  else()
+    message(STATUS "Qt 6 not found: the window (DS_STUDIO_GUI) is not built")
+  endif()
+endif()
 
 include(CTest)
 if(BUILD_TESTING)
@@ -67,4 +82,9 @@ if(BUILD_TESTING)
   add_test(NAME streams_rolls_playback
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/stream_roll_test.py"
             "$<TARGET_FILE:ds-studio>")
+endif()
+
+# After the test registrations so the GUI tests can use the same Python interpreter.
+if(DS_STUDIO_HAVE_GUI)
+  add_subdirectory(src/gui)
 endif()
