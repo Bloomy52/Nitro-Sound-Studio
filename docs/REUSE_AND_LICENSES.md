@@ -88,3 +88,9 @@ This intentionally minimizes new engine code. If the C++ components cannot be is
 - [sseq2mid source and loop options](https://github.com/loveemu/loveemu-lab/blob/master/nds/sseq2mid/src/sseq2mid.c)
 - [Nitro Studio 2 SDAT documentation](https://gota7.github.io/NitroStudio2/specs/soundData.html)
 - [ndspy SDAT structure reference](https://ndspy.readthedocs.io/en/stable/appendices/sdat-structure.html)
+
+## Vendored in M5
+
+| Component | Where | License | Used for |
+| --- | --- | --- | --- |
+| [miniaudio](https://miniaud.io) v0.11.26 | `third_party/miniaudio/` (header and license copied unchanged) | Public domain (Unlicense) or MIT-0, at your choice | Live audio output (`src/playback.cpp`, implementation in `src/miniaudio_impl.cpp`; decoding, encoding and generation are compiled out) |
