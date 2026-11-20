@@ -222,6 +222,13 @@ class ExportTest(unittest.TestCase):
         modulators = list(struct.iter_unpack("<HHhHH", lists[b"pdta"][b"imod"]))
         self.assertEqual(modulators, [(0x81, 6, 100, 0, 0)] * 3 + [(0, 0, 0, 0, 0)])
 
+    def test_sequence_volume_folds_into_cc7_as_amplitude(self):
+        # Players square CC7, so a sequence volume of 64 scales it by sqrt(64 / 127).
+        events = read_midi(self.invoke("export-midi", bytes([0xc1, 100, 60, 127, 12, 0xff]), "volume.mid",
+                                       volume=64))
+        self.assertEqual([values[1] for _, _, status, values in events
+                          if status & 0xf0 == 0xb0 and values[0] == 7], [90, 71])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

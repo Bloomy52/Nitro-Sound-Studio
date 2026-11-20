@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <initializer_list>
 #include <stdexcept>
 #include <vector>
@@ -145,6 +146,12 @@ void bend_range(Track& track, std::uint32_t tick, unsigned control, unsigned ran
     add(track, tick, {control, 100, 127});
 }
 
+// MIDI players square CC7, but the sequence volume scales amplitude linearly, so it folds in as a
+// square root.
+unsigned channel_volume(unsigned volume, unsigned sequence_volume) {
+    return static_cast<unsigned>(std::lround(volume * std::sqrt(sequence_volume / 127.0)));
+}
+
 void channel_event(Track& track, const detail::SequenceEvent& event, unsigned channel,
                    std::uint32_t end, unsigned sequence_volume) {
     const auto time = event.tick;
@@ -163,7 +170,7 @@ void channel_event(Track& track, const detail::SequenceEvent& event, unsigned ch
         }
         break;
     case EventKind::program: program(track, time, channel, value); break;
-    case EventKind::volume: add(track, time, {control, 7, (sequence_volume * value + 63) / 127}); break;
+    case EventKind::volume: add(track, time, {control, 7, channel_volume(value, sequence_volume)}); break;
     case EventKind::pan: add(track, time, {control, 10, value}); break;
     case EventKind::expression: add(track, time, {control, 11, value}); break;
     case EventKind::bend: {
@@ -178,7 +185,7 @@ void channel_event(Track& track, const detail::SequenceEvent& event, unsigned ch
     case EventKind::track_reset:
         add(track, time, {control, 123, 0});
         program(track, time, channel, 0);
-        add(track, time, {control, 7, sequence_volume});
+        add(track, time, {control, 7, channel_volume(127, sequence_volume)});
         add(track, time, {control, 10, 64});
         add(track, time, {control, 11, 127});
         add(track, time, {0xe0 | channel, 0, 64});
@@ -235,7 +242,7 @@ MidiExportReport export_midi(const std::filesystem::path& archive, std::uint32_t
         auto& track = tracks[id];
         if (channel.port) add(track, 0, {0xff, 0x21, 1, channel.port});
         program(track, 0, channel.number, 0);
-        add(track, 0, {0xb0 | channel.number, 7, sequence_volume});
+        add(track, 0, {0xb0 | channel.number, 7, channel_volume(127, sequence_volume)});
     }
     // A note-off from an earlier invocation must not terminate a note on the reopened channel.
     std::vector<std::uint32_t> note_limits(trace.events.size(), end);
