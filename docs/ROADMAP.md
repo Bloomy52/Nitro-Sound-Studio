@@ -13,7 +13,7 @@
 | M2 | SDAT catalog and asset resolution | Codex | Sequence→bank→wave links verified against independent tool |
 | M3 | Playable core and CLI renderer | Codex | Repeatable PCM output and reference comparisons |
 | M4 | WAV/MIDI/SF2 export and loop semantics | Codex | Exports validated with external viewers and automated checks |
-| M5 | Qt/QML frontend integration | Claude (with Codex support) | Complete GUI flows without engine rewrites |
+| M5 | Qt/QML frontend integration | Claude (with Codex support) | Complete GUI flows without engine rewrites — done, see [M5](../milestones/M5.md) |
 | M6 | Regression hardening and first release | Both | Release checklist passes on supported platforms |
 
 ## M0 — Reconnaissance before writing an engine

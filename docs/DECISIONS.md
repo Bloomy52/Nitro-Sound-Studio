@@ -29,3 +29,6 @@ This records the current intent; a **provisional** item is not a binding impleme
 ## Change control
 
 When an item becomes confirmed, record the decision, date, evidence/commit/test if applicable, and what alternatives were rejected. Keep working engine behavior stable after a milestone is accepted; new work should be guarded by automated regression tests.
+| 2026-11-19 | Live output uses vendored miniaudio (public domain / MIT-0), behind `ds_studio_playback` only; the core and exports stay audio-device free | Confirmed | Qt Multimedia is not installed and would tie the engine to Qt; miniaudio is one header with a null backend for tests |
+| 2026-11-19 | STRM is decoded natively (PCM8/PCM16/IMA-ADPCM, 1-2 channels) instead of linking libvgmstream | Confirmed | The format is small and the synthetic tests pin it; revisit if a title needs another codec |
+| 2026-11-19 | Streams export to WAV only; MIDI and SF2 are refused in the window and in the controller | Confirmed | A stream has no score or instruments |

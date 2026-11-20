@@ -1,9 +1,11 @@
 #include "render_wav.h"
 #include "audio_output.h"
+#include "stream_decoder.h"
 
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <vector>
 #include <stdexcept>
 
 namespace ds_studio {
@@ -21,7 +23,8 @@ void little_endian(std::array<std::uint8_t, N>& data, std::size_t position, std:
     }
 }
 
-void write_header(OutputFile& output, unsigned rate, std::uint32_t pcm_bytes, bool has_loop) {
+void write_header(OutputFile& output, unsigned rate, std::uint32_t pcm_bytes, bool has_loop,
+                  unsigned channels = 2) {
     std::array<std::uint8_t, 44> header{};
     const auto tag = [&](std::size_t position, const char* literal) {
         std::copy_n(literal, 4, header.begin() + position);
@@ -32,25 +35,25 @@ void write_header(OutputFile& output, unsigned rate, std::uint32_t pcm_bytes, bo
     tag(12, "fmt ");
     little_endian(header, 16, 16);
     little_endian(header, 20, 1, 2);
-    little_endian(header, 22, 2, 2);
+    little_endian(header, 22, channels, 2);
     little_endian(header, 24, rate);
-    little_endian(header, 28, rate * 4);
-    little_endian(header, 32, 4, 2);
+    little_endian(header, 28, rate * 2 * channels);
+    little_endian(header, 32, 2 * channels, 2);
     little_endian(header, 34, 16, 2);
     tag(36, "data");
     little_endian(header, 40, pcm_bytes);
     output.write(header.data(), header.size());
 }
 
-void write_loop(OutputFile& output, unsigned rate, const ExportLoop& loop) {
+void write_loop(OutputFile& output, unsigned rate, std::uint64_t first, std::uint64_t repeat) {
     std::array<std::uint8_t, sampler_chunk_size> chunk{};
     std::copy_n("smpl", 4, chunk.begin());
     little_endian(chunk, 4, sampler_chunk_size - 8);
     little_endian(chunk, 16, (1000000000u + rate / 2) / rate);
     little_endian(chunk, 20, 60);
     little_endian(chunk, 36, 1); // One forward loop, unlimited repeats.
-    little_endian(chunk, 52, static_cast<std::uint32_t>(loop.first_frame));
-    little_endian(chunk, 56, static_cast<std::uint32_t>(loop.repeat_frame - 1));
+    little_endian(chunk, 52, static_cast<std::uint32_t>(first));
+    little_endian(chunk, 56, static_cast<std::uint32_t>(repeat - 1));
     output.write(chunk.data(), chunk.size());
 }
 
@@ -93,12 +96,38 @@ PlaybackReport render_wav(const std::filesystem::path& archive, std::uint32_t in
         const auto& loop = report.export_loop;
         const bool has_loop = loop && loop->first_frame < loop->repeat_frame
             && loop->repeat_frame <= report.frames;
-        if (has_loop) write_loop(output, rate, *loop);
+        if (has_loop) write_loop(output, rate, loop->first_frame, loop->repeat_frame);
         output.rewind();
         write_header(output, rate, static_cast<std::uint32_t>(report.frames * 4), has_loop);
         output.commit();
     }
     return report;
+}
+
+void render_stream_wav(const std::filesystem::path& archive, std::uint32_t index,
+                       const std::filesystem::path& destination) {
+    const auto audio = decode_stream(archive, index);
+    const std::uint64_t bytes = static_cast<std::uint64_t>(audio.pcm.size()) * 2;
+    if (bytes > std::numeric_limits<std::uint32_t>::max() - 36u - sampler_chunk_size) {
+        throw std::invalid_argument("Stream exceeds classic RIFF size");
+    }
+    OutputFile output(destination);
+    const bool has_loop = audio.loop && audio.loop_start < audio.frames();
+    write_header(output, audio.rate, static_cast<std::uint32_t>(bytes), has_loop, audio.channels);
+    std::vector<std::uint8_t> chunk;
+    for (std::size_t at = 0; at < audio.pcm.size();) {
+        const auto count = std::min<std::size_t>(audio.pcm.size() - at, 8192);
+        chunk.resize(count * 2);
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto sample = static_cast<std::uint16_t>(audio.pcm[at + i]);
+            chunk[2 * i] = static_cast<std::uint8_t>(sample);
+            chunk[2 * i + 1] = static_cast<std::uint8_t>(sample >> 8);
+        }
+        output.write(chunk.data(), chunk.size());
+        at += count;
+    }
+    if (has_loop) write_loop(output, audio.rate, audio.loop_start, audio.frames());
+    output.commit();
 }
 
 }

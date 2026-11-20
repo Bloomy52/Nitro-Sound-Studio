@@ -23,15 +23,49 @@ add_library(ds_studio_core STATIC
   src/sdat_catalog.cpp
   src/sequence_inputs.cpp
   src/sequence_player.cpp
+  src/stream_decoder.cpp
+  src/piano_roll.cpp
 )
 target_compile_features(ds_studio_core PUBLIC cxx_std_17)
 target_include_directories(ds_studio_core PUBLIC src)
 ds_studio_configure(ds_studio_core)
 
-add_executable(ds-studio main.cpp src/catalog_json.cpp src/audio_output.cpp src/render_wav.cpp
-  src/export_midi.cpp src/export_sf2.cpp)
-target_link_libraries(ds-studio PRIVATE ds_studio_core)
+# Live output through the vendored miniaudio (third_party/miniaudio); nothing else links it.
+add_library(ds_studio_playback STATIC src/playback.cpp src/miniaudio_impl.cpp)
+target_link_libraries(ds_studio_playback PUBLIC ds_studio_core)
+target_include_directories(ds_studio_playback SYSTEM PRIVATE third_party/miniaudio)
+if(APPLE)
+  target_link_libraries(ds_studio_playback PUBLIC "-framework CoreFoundation" "-framework CoreAudio"
+                        "-framework AudioToolbox")
+elseif(UNIX)
+  target_link_libraries(ds_studio_playback PUBLIC pthread dl m)
+endif()
+ds_studio_configure(ds_studio_playback)
+# miniaudio is third-party code: it keeps its own warnings policy.
+set_source_files_properties(src/miniaudio_impl.cpp PROPERTIES COMPILE_OPTIONS "-w")
+if(MSVC)
+  set_source_files_properties(src/miniaudio_impl.cpp PROPERTIES COMPILE_OPTIONS "/w")
+endif()
+
+add_library(ds_studio_export STATIC src/audio_output.cpp src/render_wav.cpp src/export_midi.cpp
+  src/export_sf2.cpp)
+target_link_libraries(ds_studio_export PUBLIC ds_studio_core)
+ds_studio_configure(ds_studio_export)
+
+add_executable(ds-studio main.cpp src/catalog_json.cpp)
+target_link_libraries(ds-studio PRIVATE ds_studio_export ds_studio_playback)
 ds_studio_configure(ds-studio)
+
+# The window: optional, needs Qt 6.5+ (Quick for the window, Widgets for the file dialogs, Test for its tests).
+option(DS_STUDIO_GUI "Build the Qt Quick window (DS Studio.app) when Qt 6 is found" ON)
+if(DS_STUDIO_GUI)
+  find_package(Qt6 6.5 QUIET COMPONENTS Core Gui Widgets Qml Quick Test)
+  if(Qt6_FOUND)
+    set(DS_STUDIO_HAVE_GUI ON)
+  else()
+    message(STATUS "Qt 6 not found: the window (DS_STUDIO_GUI) is not built")
+  endif()
+endif()
 
 include(CTest)
 if(BUILD_TESTING)
@@ -45,4 +79,12 @@ if(BUILD_TESTING)
   add_test(NAME audio_exports
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/export_test.py"
             "$<TARGET_FILE:ds-studio>")
+  add_test(NAME streams_rolls_playback
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/stream_roll_test.py"
+            "$<TARGET_FILE:ds-studio>")
+endif()
+
+# After the test registrations so the GUI tests can use the same Python interpreter.
+if(DS_STUDIO_HAVE_GUI)
+  add_subdirectory(src/gui)
 endif()
