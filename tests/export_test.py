@@ -187,8 +187,11 @@ class ExportTest(unittest.TestCase):
             self.assertEqual(pcm[2 * end:2 * (end + 46)], bytes(92))
         # The rate comes from the 2094 channel timer, not the rounded 8000 Hz field.
         self.assertEqual(samples[0][5], round(16756991 / 2094))
+        # Drums stay on an ordinary channel, which honours note-offs, with the kit from bank 0.
         midi = read_midi(self.invoke("export-midi", commands, "drums.mid", drum=True))
-        self.assertEqual([event[3][0] for event in midi if event[2] == 0x99], [60, 61])
+        self.assertFalse(any(status & 15 == 9 for _, _, status, _ in midi if status < 0xf0))
+        self.assertEqual([event[3][0] for event in midi if event[2] == 0x90], [60, 61])
+        self.assertEqual([event[3] for event in midi if event[2] == 0xc0][-1], (2,))
 
     def soundfont_zones(self, data):
         riff, = riff_chunks(data)

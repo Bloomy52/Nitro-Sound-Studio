@@ -83,41 +83,20 @@ bool before_end(const detail::SequenceEvent& event, const detail::SequenceTrace&
     return !trace.repeated || event.tick < trace.report.ticks;
 }
 
+// Drum kits play from bank 0 on ordinary channels, as on the DS: a GM/GS drum channel (10 on any port)
+// would ignore note-offs, so its notes would ring past the release the driver gives them.
 std::array<Channel, 16> assign_channels(const detail::SequenceTrace& trace, MidiExportReport& report) {
     std::array<Channel, 16> channels{};
-    std::array<unsigned, 16> program{};
-    std::array<bool, 16> percussion{};
-    std::array<bool, 16> melodic{};
     for (const auto& event : trace.events) {
-        if (!before_end(event, trace)) continue;
-        const auto id = event.track;
-        if (event.kind == EventKind::track_reset) {
-            program[id] = 0;
-        } else if (event.kind == EventKind::program) {
-            program[id] = event.value;
-        } else if (event.kind == EventKind::note) {
-            channels[id].active = true;
-            const auto patch = program[id];
-            if (patch < 128 && patch < trace.percussion_programs.size() && trace.percussion_programs[patch]) {
-                percussion[id] = true;
-            } else {
-                melodic[id] = true;
-            }
-        }
+        if (before_end(event, trace) && event.kind == EventKind::note) channels[event.track].active = true;
     }
     if (trace.report.export_loop) channels[trace.report.export_loop->track].active = true;
 
-    bool channel_nine_used = false;
     unsigned next_channel = 0;
     for (std::size_t id = 0; id < channels.size(); ++id) {
         auto& channel = channels[id];
         if (!channel.active) continue;
-        if (percussion[id] && !melodic[id] && !channel_nine_used) {
-            channel.number = 9;
-            channel_nine_used = true;
-            continue;
-        }
-        if (next_channel == 9) ++next_channel;
+        if (next_channel % 16 == 9) ++next_channel;
         channel.number = next_channel % 16;
         channel.port = next_channel / 16;
         report.extra_port |= channel.port != 0;
@@ -127,13 +106,11 @@ std::array<Channel, 16> assign_channels(const detail::SequenceTrace& trace, Midi
 }
 
 void program(Track& track, std::uint32_t tick, unsigned channel, unsigned patch) {
-    if (patch >= 128u * 128u || (channel == 9 && patch >= 128)) {
+    if (patch >= 128u * 128u) {
         throw std::runtime_error("SSEQ program is outside the MIDI/SoundFont bank mapping");
     }
-    if (channel != 9) {
-        add(track, tick, {0xb0 | channel, 0, patch / 128});
-        add(track, tick, {0xb0 | channel, 32, 0});
-    }
+    add(track, tick, {0xb0 | channel, 0, patch / 128});
+    add(track, tick, {0xb0 | channel, 32, 0});
     add(track, tick, {0xc0 | channel, patch % 128});
 }
 
