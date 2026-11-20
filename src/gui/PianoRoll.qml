@@ -1,14 +1,14 @@
 import QtQuick
 
-// The piano roll of the selected sequence or effect: pitch runs up, time runs right, and the playhead sweeps across
-// while the view follows it. Notes come from the controller (`rollNotes`, one float32 sextuple per note) and the
+// The piano roll of the selected sequence or effect: notes fall toward a keyboard along the bottom
+// in the colour of their track. Notes come from the controller (`rollNotes`, one float32 sextuple per note) and the
 // playhead from `rollPosition`, the time the audio device has taken, so what is lit is what is heard. A view only.
 Item {
     id: roll
     property var controller
     property var theme
-    property real viewSeconds: 8        // seconds across the note area (mouse wheel zooms)
-    property real manualStart: 0        // left edge while nothing plays (drag to pan)
+    property real viewSeconds: 1        // seconds of notes ahead of the keyboard (mouse wheel zooms)
+    property real manualStart: 0        // time at the keyboard while nothing plays (drag to scroll)
     property int hiddenParts: 0         // bit k: track k is hidden from the roll
     property int activeParts: 0         // bit k: track k has a note sounding now
     readonly property bool following: !!controller && controller.active
@@ -76,162 +76,173 @@ Item {
         }
     }
 
+    function roundRect(ctx, x, y, w, h, r) {
+        r = Math.min(r, w / 2, h / 2)
+        ctx.beginPath()
+        ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r)
+        ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h)
+        ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r)
+        ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath()
+    }
+    function whitesBelow(k) { const o = Math.floor(k / 12), m = k % 12; return o * 7 + [0, 1, 1, 2, 2, 3, 4, 4, 5, 5, 6, 6][m] }
+
+    // Notes fall toward a keyboard along the bottom (the way SpessaSynth draws them); the keys light in the colour of
+    // the track that is sounding. When nothing plays, dragging scrolls through time.
     function paintFrame(ctx, W, H) {
         const T = theme
-        ctx.fillStyle = T.base
+        ctx.fillStyle = "#0b0d12"
         ctx.fillRect(0, 0, W, H)
         if (rollState !== "ready" || !notes) { activeParts = 0; return }
 
-        const gutter = 52, ruler = 24, mini = 30
-        const drumH = hasDrums ? 54 : 0
-        const areaTop = ruler, areaBottom = H - mini - drumH - 6
-        const areaH = areaBottom - areaTop, areaW = W - gutter
         const total = Math.max(controller.rollSeconds, 0.1)
-        const span = Math.min(viewSeconds, Math.max(total, 1))
-        const px = areaW / span
         const t = controller.rollPosition
-        let start = following ? t - span * 0.2 : manualStart
-        start = Math.max(0, Math.min(start, Math.max(0, total - span)))
-        if (following && t > total - span * 0.8) start = Math.max(0, Math.min(t - span * 0.2, Math.max(0, total - span)))
-        const end = start + span
-        const rows = keyHigh - keyLow + 1
-        const rowH = areaH / rows
-        const xOf = function (time) { return gutter + (time - start) * px }
-        const yOf = function (key) { return areaTop + (keyHigh - key) * rowH }
+        const now = following ? t : Math.max(0, Math.min(manualStart, total))
+        let lo = keyLow, hi = keyHigh
+        while (isBlack(lo)) --lo
+        while (isBlack(hi)) ++hi
+        const drumW = hasDrums ? Math.max(44, W * 0.07) : 0
+        const keysW = W - drumW
+        const firstWhite = whitesBelow(lo)
+        const whites = whitesBelow(hi) - firstWhite + 1
+        const ww = keysW / whites
+        const keyH = Math.max(56, Math.min(120, H * 0.2))
+        const keyTop = H - keyH
+        const span = viewSeconds
+        const pps = keyTop / span
+        const xWhite = function (k) { return (whitesBelow(k) - firstWhite) * ww }
+        const keyX = function (k) { return isBlack(k) ? xWhite(k) - ww * 0.3 : xWhite(k) }
+        const keyW = function (k) { return isBlack(k) ? ww * 0.6 : ww }
+        const yOf = function (time) { return keyTop - (time - now) * pps }
+        const end = now + span
 
-        // row stripes: black keys darker, C lines brighter
-        for (let k = keyLow; k <= keyHigh; ++k) {
-            ctx.fillStyle = isBlack(k) ? T.rowDark : T.rowLight
-            ctx.fillRect(gutter, yOf(k), areaW, rowH)
-            if (k % 12 === 0) { ctx.fillStyle = T.line; ctx.fillRect(gutter, yOf(k) + rowH - 1, areaW, 1) }
-        }
-        // time grid every second (or fewer when zoomed out)
-        const step = span > 40 ? 10 : span > 16 ? 4 : span > 8 ? 2 : 1
-        ctx.strokeStyle = T.grid; ctx.lineWidth = 1; ctx.fillStyle = T.muted
-        ctx.font = "10px " + T.fontFamily
-        ctx.beginPath()
-        for (let s = Math.ceil(start / step) * step; s <= end; s += step) {
-            const x = Math.round(xOf(s)) + 0.5
-            ctx.moveTo(x, ruler); ctx.lineTo(x, areaBottom + drumH)
-            ctx.fillText(Math.floor(s / 60) + ":" + ("0" + Math.floor(s % 60)).slice(-2), x + 3, 15)
-        }
-        ctx.stroke()
-        ctx.fillStyle = T.panel
-        ctx.fillRect(0, 0, gutter, H)
-        ctx.fillStyle = T.base
-        ctx.fillRect(gutter, 0, areaW, 1)
-
-        // the loop: shaded region and its two edges
-        const ls = controller.rollLoopStart, le = controller.rollLoopEnd
-        if (ls >= 0 && le > ls) {
-            const x0 = Math.max(gutter, xOf(ls)), x1 = Math.min(W, xOf(le))
-            if (x1 > x0) {
-                ctx.fillStyle = "rgba(255,200,87,0.07)"; ctx.fillRect(x0, ruler, x1 - x0, areaBottom + drumH - ruler)
-                ctx.fillStyle = "rgba(255,200,87,0.9)"; ctx.fillRect(x0, 0, x1 - x0, 3)
+        // lanes: a faint column per white key, black-key columns a touch darker, brighter lines at each C
+        for (let k = lo; k <= hi; ++k) {
+            if (isBlack(k)) { ctx.fillStyle = "rgba(0,0,0,0.28)"; ctx.fillRect(keyX(k), 0, keyW(k), keyTop) }
+            else if (k % 12 === 0 || k % 12 === 5) {
+                ctx.fillStyle = k % 12 === 0 ? "rgba(255,255,255,0.10)" : "rgba(255,255,255,0.045)"
+                ctx.fillRect(Math.round(xWhite(k)), 0, 1, keyTop)
             }
         }
-
+        // beat lines
+        const step = span > 20 ? 10 : span > 8 ? 4 : span > 4 ? 2 : span > 1.5 ? 1 : 0.5
+        ctx.font = "10px " + T.fontFamily
+        for (let s = Math.ceil(now / step) * step; s <= end; s += step) {
+            const y = Math.round(yOf(s)) + 0.5
+            ctx.fillStyle = "rgba(255,255,255,0.06)"; ctx.fillRect(0, y, keysW, 1)
+            ctx.fillStyle = "rgba(255,255,255,0.28)"
+            ctx.fillText(Math.floor(s / 60) + ":" + ("0" + Math.floor(s % 60)).slice(-2), 6, y - 3)
+        }
         if (hasDrums) {
-            ctx.fillStyle = T.rowDark; ctx.fillRect(gutter, areaBottom + 2, areaW, drumH - 2)
+            ctx.fillStyle = "rgba(255,255,255,0.035)"; ctx.fillRect(keysW, 0, drumW, keyTop)
+            ctx.fillStyle = "rgba(255,255,255,0.12)"; ctx.fillRect(keysW, 0, 1, H)
         }
 
-        // notes
+        // the loop: a line at each edge and a tint between them
+        const ls = controller.rollLoopStart, le = controller.rollLoopEnd
+        if (ls >= 0 && le > ls) {
+            const yTop = Math.max(0, yOf(le)), yBot = Math.min(keyTop, yOf(ls))
+            if (yBot > yTop) { ctx.fillStyle = "rgba(255,200,87,0.06)"; ctx.fillRect(0, yTop, W, yBot - yTop) }
+            ctx.fillStyle = "rgba(255,200,87,0.85)"
+            ctx.font = "10px " + T.fontFamily
+            if (ls >= now && ls <= end) { ctx.fillRect(0, yOf(ls) - 1, W, 2); ctx.fillText("LOOP START", W - 78, yOf(ls) - 5) }
+            if (le >= now && le <= end) { ctx.fillRect(0, yOf(le) - 1, W, 2); ctx.fillText("LOOP END", W - 66, yOf(le) - 5) }
+        }
+
+        // falling notes
         const mask = hiddenParts
         const lit = {}
         let active = 0, drumLit = 0
-        const drawNote = function (s, e, key, part, vel, drum, shift) {
+        const drumLane = function (key) { return (key % 8) / 8 }
+        const drawNote = function (s, e, key, part, vel, drum) {
             if ((mask >> part) & 1) return
-            const xs = xOf(s + shift), xe = xOf(e + shift)
-            if (xe < gutter || xs > W) return
-            const now = s + shift <= t && t < e + shift
-            const x = Math.max(gutter, xs), w = Math.max(3, Math.min(W, xe) - x)
-            let y, h
-            if (drum) {
-                const row = (key % 24) / 24
-                y = areaBottom + 4 + row * (drumH - 12); h = 4
-            } else {
-                if (key < keyLow || key > keyHigh) return
-                y = yOf(key) + 1; h = Math.max(2, rowH - 2)
+            const yb = yOf(s), yt = yOf(e)
+            if (yb < 0 || yt > keyTop) return
+            const on = s <= now && now < e
+            let x, w
+            if (drum) { w = Math.max(6, drumW * 0.18); x = keysW + 6 + drumLane(key) * (drumW - 12 - w) }
+            else {
+                if (key < lo || key > hi) return
+                x = keyX(key) + 1; w = keyW(key) - 2
             }
-            ctx.fillStyle = colorOf(part, vel, now)
-            ctx.fillRect(x, y, w, h)
-            if (now) {
-                active |= 1 << part
-                if (drum) ++drumLit; else lit[key] = part
-                ctx.strokeStyle = "rgba(255,255,255,0.9)"; ctx.lineWidth = 1
-                ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1)
+            const y0 = Math.max(-4, yt), y1 = Math.min(keyTop, yb)
+            const h = Math.max(drum ? 4 : 3, y1 - y0 - 1)
+            const hu = hue(part).toFixed(0)
+            const a = (0.62 + 0.38 * vel / 127).toFixed(2)
+            const g = ctx.createLinearGradient(x, 0, x + w, 0)
+            g.addColorStop(0, "hsla(" + hu + ",85%," + (on ? 72 : 52) + "%," + a + ")")
+            g.addColorStop(1, "hsla(" + hu + ",85%," + (on ? 60 : 40) + "%," + a + ")")
+            ctx.fillStyle = g
+            if (on) {
+                // glow as a wider translucent copy; canvas shadows would stay on for everything drawn after
+                ctx.fillStyle = "hsla(" + hu + ",100%,65%,0.22)"
+                roundRect(ctx, x - 4, y1 - h - 4, w + 8, h + 8, Math.min(8, w / 2 + 4)); ctx.fill()
+                ctx.fillStyle = g
             }
+            roundRect(ctx, x, y1 - h, w, h, Math.min(5, w / 2))
+            ctx.fill()
+            ctx.strokeStyle = "hsla(" + hu + ",90%,80%," + (on ? "0.95" : "0.35") + ")"; ctx.lineWidth = 1
+            ctx.stroke()
+            if (on) { active |= 1 << part; if (drum) ++drumLit; else lit[key] = part }
         }
-        for (let i = firstFrom(start - longest); i < count; ++i) {
+        for (let i = firstFrom(now - longest); i < count; ++i) {
             const s = notes[i * 6]
             if (s > end) break
-            drawNote(s, notes[i * 6 + 1], notes[i * 6 + 2], notes[i * 6 + 3], notes[i * 6 + 4], notes[i * 6 + 5] > 0, 0)
+            drawNote(s, notes[i * 6 + 1], notes[i * 6 + 2], notes[i * 6 + 3], notes[i * 6 + 4], notes[i * 6 + 5] > 0)
         }
         if (activeParts !== active) activeParts = active
 
-        // drum lane
-        if (hasDrums) {
-            ctx.fillStyle = drumLit ? T.accent : T.muted
-            ctx.font = "10px " + T.fontFamily
-            ctx.fillText("DRUMS", 6, areaBottom + drumH / 2 + 4)
-        }
-
-        // key gutter (a vertical keyboard)
-        for (let k = keyLow; k <= keyHigh; ++k) {
+        // keyboard: white keys first, then the black ones over them; sounding keys take the track's colour
+        for (let k = lo; k <= hi; ++k) {
+            if (isBlack(k)) continue
             const a = lit[k]
-            const black = isBlack(k)
-            ctx.fillStyle = a !== undefined ? colorOf(a, 127, true) : (black ? "#12171c" : "#d9e2ea")
-            ctx.fillRect(0, yOf(k) + 0.5, black ? gutter * 0.62 : gutter - 1, Math.max(1, rowH - 1))
-            if (k % 12 === 0 && rowH > 6) {
-                ctx.fillStyle = "#1a232b"; ctx.font = "9px " + T.fontFamily
-                ctx.fillText(noteName(k), gutter - 24, yOf(k) + rowH - 2)
+            const g = ctx.createLinearGradient(0, keyTop, 0, keyTop + keyH)
+            if (a !== undefined) { g.addColorStop(0, "hsl(" + hue(a).toFixed(0) + ",85%,62%)"); g.addColorStop(1, "hsl(" + hue(a).toFixed(0) + ",85%,78%)") }
+            else { g.addColorStop(0, "#f4f6f8"); g.addColorStop(1, "#c9cfd6") }
+            ctx.fillStyle = g
+            roundRect(ctx, xWhite(k) + 0.5, keyTop, ww - 1, keyH - 1, 3)
+            ctx.fill()
+            if (k % 12 === 0 && ww > 11) {
+                ctx.fillStyle = a !== undefined ? "rgba(0,0,0,0.6)" : "#7a828b"; ctx.font = "9px " + T.fontFamily
+                ctx.fillText(noteName(k), xWhite(k) + 3, keyTop + keyH - 6)
             }
         }
-
-        // playhead
-        const hx = xOf(t)
-        if (hx >= gutter && hx <= W) {
-            ctx.fillStyle = T.accent; ctx.fillRect(hx - 1, ruler - 4, 2, areaBottom + drumH - ruler + 4)
-            ctx.beginPath(); ctx.moveTo(hx - 5, ruler - 8); ctx.lineTo(hx + 5, ruler - 8); ctx.lineTo(hx, ruler - 1); ctx.fill()
+        for (let k = lo; k <= hi; ++k) {
+            if (!isBlack(k)) continue
+            const a = lit[k]
+            const g = ctx.createLinearGradient(0, keyTop, 0, keyTop + keyH * 0.62)
+            if (a !== undefined) { g.addColorStop(0, "hsl(" + hue(a).toFixed(0) + ",85%,45%)"); g.addColorStop(1, "hsl(" + hue(a).toFixed(0) + ",85%,58%)") }
+            else { g.addColorStop(0, "#23272e"); g.addColorStop(1, "#0a0b0e") }
+            ctx.fillStyle = g
+            roundRect(ctx, keyX(k), keyTop, keyW(k), keyH * 0.62, 2)
+            ctx.fill()
+        }
+        // the line the notes land on
+        ctx.fillStyle = T.accent; ctx.fillRect(0, keyTop - 1, keysW, 2)
+        if (hasDrums) {
+            ctx.fillStyle = drumLit ? T.accent : "#1a1e26"; ctx.fillRect(keysW + 1, keyTop, drumW - 1, keyH - 1)
+            ctx.fillStyle = drumLit ? "#0b0d12" : T.muted; ctx.font = "10px " + T.fontFamily
+            ctx.fillText("DRUMS", keysW + 6, keyTop + keyH / 2 + 4)
         }
 
-        // overview of the whole pass, with the window on it
-        const my = H - mini
-        ctx.fillStyle = T.panel; ctx.fillRect(gutter, my, areaW, mini - 2)
-        const ox = function (time) { return gutter + time / total * areaW }
-        const orow = (mini - 8) / rows
-        for (let i = 0; i < count; ++i) {
-            const part = notes[i * 6 + 3]
-            if ((mask >> part) & 1) continue
-            const key = notes[i * 6 + 2], drum = notes[i * 6 + 5] > 0
-            if (!drum && (key < keyLow || key > keyHigh)) continue
-            ctx.fillStyle = colorOf(part, 90, false)
-            const y = drum ? my + mini - 7 : my + 3 + (keyHigh - key) * orow
-            ctx.fillRect(ox(notes[i * 6]), y, Math.max(1, ox(notes[i * 6 + 1]) - ox(notes[i * 6])), Math.max(1, orow))
-        }
-        ctx.strokeStyle = T.accent; ctx.lineWidth = 1
-        ctx.strokeRect(ox(start) + 0.5, my + 0.5, Math.max(4, ox(end) - ox(start)), mini - 3)
-        ctx.fillStyle = T.accent; ctx.fillRect(ox(Math.min(t, total)) - 1, my, 2, mini - 2)
-
-        ctx.fillStyle = T.muted; ctx.font = "10px " + T.fontFamily
-        ctx.fillText(span.toFixed(1) + " s view · scroll to zoom" + (following ? "" : " · drag to pan"), gutter + 8, areaTop + 12)
-        if (controller.loopPass > 1) ctx.fillText("loop pass " + controller.loopPass, W - 90, areaTop + 12)
+        ctx.fillStyle = "rgba(255,255,255,0.4)"; ctx.font = "10px " + T.fontFamily
+        const hint = Math.round(span * 1000) + " ms ahead · scroll to zoom" + (following ? "" : " · drag to scroll")
+        ctx.fillText(hint, keysW - 160, 14)
+        if (controller.loopPass > 1) ctx.fillText("loop pass " + controller.loopPass, keysW - 160, 28)
     }
 
     MouseArea {
         anchors.fill: parent
-        property real pressX: 0
+        property real pressY: 0
         property real pressStart: 0
-        onPressed: function (m) { pressX = m.x; pressStart = roll.manualStart }
+        onPressed: function (m) { pressY = m.y; pressStart = roll.manualStart }
         onPositionChanged: function (m) {
             if (roll.following || !roll.controller || roll.controller.rollSeconds <= 0) return
-            const span = Math.min(roll.viewSeconds, Math.max(roll.controller.rollSeconds, 1))
-            const pxPerSec = (roll.width - 52) / span
-            roll.manualStart = Math.max(0, Math.min(pressStart - (m.x - pressX) / pxPerSec,
-                                                   Math.max(0, roll.controller.rollSeconds - span)))
+            const span = roll.viewSeconds
+            const pxPerSec = Math.max(1, roll.height - 56) / span
+            roll.manualStart = Math.max(0, Math.min(pressStart + (m.y - pressY) / pxPerSec, roll.controller.rollSeconds))
         }
         onWheel: function (w) {
-            roll.viewSeconds = Math.max(2, Math.min(60, roll.viewSeconds * (w.angleDelta.y > 0 ? 0.88 : 1.14)))
+            roll.viewSeconds = Math.max(0.25, Math.min(4, roll.viewSeconds * (w.angleDelta.y > 0 ? 0.88 : 1.14)))
         }
     }
 
