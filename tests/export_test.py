@@ -185,7 +185,8 @@ class ExportTest(unittest.TestCase):
             self.assertGreaterEqual(loop_end - loop_start, 32)
             self.assertGreaterEqual(end - loop_end, 8)
             self.assertEqual(pcm[2 * end:2 * (end + 46)], bytes(92))
-        self.assertEqual(samples[0][5], 8000)
+        # The rate comes from the 2094 channel timer, not the rounded 8000 Hz field.
+        self.assertEqual(samples[0][5], round(16756991 / 2094))
         midi = read_midi(self.invoke("export-midi", commands, "drums.mid", drum=True))
         self.assertEqual([event[3][0] for event in midi if event[2] == 0x99], [60, 61])
 

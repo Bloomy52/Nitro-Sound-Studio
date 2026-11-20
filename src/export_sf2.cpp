@@ -107,7 +107,9 @@ struct SamplePool {
         dword(headers, end);
         dword(headers, loop_start);
         dword(headers, loop_end);
-        dword(headers, sample.rate);
+        // The channel timer is the true rate; the rate field is rounded and can be 4 cents off.
+        dword(headers, sample.timer ? static_cast<std::uint32_t>(std::lround(16756991.0 / sample.timer))
+                                    : sample.rate);
         headers.push_back(60);
         headers.push_back(0);
         word(headers, 0);
