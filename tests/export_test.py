@@ -1,6 +1,7 @@
 """Structural export scenarios for the owner to run with CTest."""
 
 from pathlib import Path
+import math
 import struct
 import subprocess
 import tempfile
@@ -73,8 +74,8 @@ class ExportTest(unittest.TestCase):
         self.directory = Path(directory.name)
         self.source = self.directory / "sequence.sdat"
 
-    def invoke(self, command, commands, name, *options, drum=False):
-        self.source.write_bytes(archive(commands, drum=drum))
+    def invoke(self, command, commands, name, *options, **fixture):
+        self.source.write_bytes(archive(commands, **fixture))
         output = self.directory / name
         result = subprocess.run([str(CLI), command, str(self.source), "0", str(output), *options],
                                 capture_output=True, timeout=15)
@@ -187,6 +188,28 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(samples[0][5], 8000)
         midi = read_midi(self.invoke("export-midi", commands, "drums.mid", drum=True))
         self.assertEqual([event[3][0] for event in midi if event[2] == 0x99], [60, 61])
+
+    def soundfont_zones(self, data):
+        riff, = riff_chunks(data)
+        lists = {chunk[:4]: dict(riff_chunks(chunk[4:])) for _, chunk in riff_chunks(riff[1][4:])}
+        tables = lists[b"pdta"]
+        bags = [row[0] for row in struct.iter_unpack("<HH", tables[b"ibag"])]
+        generators = [(op, amount - 65536 if amount >= 32768 else amount)
+                      for op, amount in struct.iter_unpack("<HH", tables[b"igen"])]
+        return [dict(generators[a:b]) for a, b in zip(bags, bags[1:])]
+
+    def test_soundfont_envelopes_follow_the_driver(self):
+        # Attack 127, decay 80, sustain 0 and release 120: an instant attack, then the driver loses
+        # 7680 // 46 and 7680 // 6 (1/128 cB) per 5.2 ms update. SoundFont times are per 100 dB.
+        update = 64 * 2728 / 33513982
+        timecents = lambda seconds: round(1200 * math.log2(seconds))
+        zones = self.soundfont_zones(self.invoke("export-sf2", bytes([0xff]), "envelope.sf2",
+                                                 adsr=(127, 80, 0, 120), tone_root=72))
+        pcm, tone = zones[0], zones[1]
+        self.assertEqual((pcm[34], pcm[37]), (-12000, 1000))
+        self.assertEqual(pcm[36], timecents(1000 * 128 / (7680 // 46) * update))
+        self.assertEqual(pcm[38], timecents(1000 * 128 / (7680 // 6) * update))
+        self.assertEqual(tone[58], 72)
 
 
 if __name__ == "__main__":

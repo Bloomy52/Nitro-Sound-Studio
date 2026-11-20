@@ -258,9 +258,4 @@ SequenceInputs load_bank(const std::filesystem::path& path, std::uint32_t index)
     return result;
 }
 
-double envelope_seconds(unsigned value, double slow_seconds) {
-    const double inverse = (127 - std::min(value, 127u)) / 127.0;
-    return slow_seconds * inverse * inverse;
-}
-
 }

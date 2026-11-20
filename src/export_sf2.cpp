@@ -1,5 +1,6 @@
 #include "export_sf2.h"
 #include "audio_output.h"
+#include "driver_curves.h"
 #include "sequence_inputs.h"
 
 #include <algorithm>
@@ -15,6 +16,7 @@ namespace ds_studio {
 namespace {
 
 using Bytes = std::vector<std::uint8_t>;
+using namespace detail::driver;
 
 void text(Bytes& bytes, std::string_view value) {
     bytes.insert(bytes.end(), value.begin(), value.end());
@@ -143,9 +145,22 @@ int timecents(double seconds) {
         : std::max(-12000, static_cast<int>(std::lround(1200 * std::log2(seconds))));
 }
 
+// Time for the driver's attack to reach full level. Its first update runs as the note starts.
+int attack_timecents(unsigned value) {
+    const int rate = attack_rate(value);
+    unsigned updates = 0;
+    for (int level = envelope_floor; level != 0; ++updates) level = attack_step(level, rate);
+    return timecents((updates - 1) * driver_update_seconds);
+}
+
+// SoundFont decay and release times are for a full 100 dB fade, linear in dB as on the driver.
+int fall_timecents(unsigned value) {
+    return timecents(1000.0 * 128.0 / fall_rate(value) * driver_update_seconds);
+}
+
+// The driver's sustain level as attenuation; a zero sustain fades out completely.
 int sustain_attenuation(unsigned value) {
-    return value == 0 ? 1440
-        : static_cast<int>(std::lround(-200 * std::log10(std::min(127u, value) / 127.0)));
+    return std::min(-squared_level(value), 1000);
 }
 
 void instrument_zone(ZoneTable& table, const detail::Zone& zone, unsigned sample, bool loop) {
@@ -156,12 +171,13 @@ void instrument_zone(ZoneTable& table, const detail::Zone& zone, unsigned sample
     table.bag();
     table.generator(key_range, static_cast<int>(zone.low_key | (zone.high_key << 8)));
     table.generator(pan, (static_cast<int>(std::min(127u, zone.pan)) - 64) * 500 / 64);
-    table.generator(attack, timecents(detail::envelope_seconds(zone.envelope[0], 1.0)));
-    table.generator(decay, timecents(detail::envelope_seconds(zone.envelope[1], 2.0)));
+    table.generator(attack, attack_timecents(zone.envelope[0]));
+    table.generator(decay, fall_timecents(zone.envelope[1]));
     table.generator(sustain, sustain_attenuation(zone.envelope[2]));
-    table.generator(release, timecents(detail::envelope_seconds(zone.envelope[3], 2.0)));
+    table.generator(release, fall_timecents(zone.envelope[3]));
     table.generator(sample_modes, loop ? 1 : 0);
-    table.generator(root_key, zone.type == 1 ? std::min(127u, zone.root_key) : 60);
+    // Tone and noise samples play C4 at their root key, as in playback.
+    table.generator(root_key, std::min(127u, zone.root_key));
     table.generator(sample_id, static_cast<int>(sample)); // Required final generator in this zone.
 }
 
