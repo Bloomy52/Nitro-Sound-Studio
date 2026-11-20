@@ -15,6 +15,12 @@ constexpr unsigned track_count = 16;
 constexpr auto unvisited = std::numeric_limits<std::uint64_t>::max();
 constexpr double signal_scale = 8192.0;
 constexpr std::size_t trace_event_limit = 250000;
+// The driver updates envelopes and levels every 64 * 2728 cycles of the 33.51 MHz ARM7 clock.
+constexpr double driver_update_seconds = 64.0 * 2728.0 / 33513982.0;
+// Driver levels are centibels (tenths of a decibel); the hardware is silent at -72.3 dB.
+constexpr int silent_level = -723;
+// Envelope levels keep 7 fraction bits below the centibel.
+constexpr int envelope_floor = silent_level * 128;
 
 struct Visit {
     std::uint64_t frame = 0;
@@ -93,6 +99,44 @@ struct Track {
     std::size_t depth = 0;
 };
 
+// Centibels for a 0-127 volume, velocity or sustain value: 40 log10(value / 127), so the amplitude is
+// the squared fraction. Zero is silent.
+int squared_level(unsigned value) {
+    value = std::min(value, 127u);
+    if (value == 0) return -32768;
+    return std::max(static_cast<int>(std::lround(400.0 * std::log10(value / 127.0))), silent_level + 1);
+}
+
+// Centibels for a sequence's INFO volume, which scales amplitude linearly.
+int linear_level(unsigned value) {
+    value = std::min(value, 127u);
+    if (value == 0) return -32768;
+    return static_cast<int>(std::lround(200.0 * std::log10(value / 127.0)));
+}
+
+// Envelope level lost per driver update in decay and release (1/128 cB).
+int fall_rate(unsigned value) {
+    value = std::min(value, 127u);
+    if (value == 127) return 0xffff;
+    if (value == 126) return 0x3c00;
+    if (value < 50) return static_cast<int>(value) * 2 + 1;
+    return 0x1e00 / (126 - static_cast<int>(value));
+}
+
+// Attack multiplier per driver update, out of 256. Values up to 108 step linearly; the fast end is a
+// smooth curve that reaches zero (an instant attack) at 127.
+int attack_rate(unsigned value) {
+    value = std::min(value, 127u);
+    if (value < 109) return 255 - static_cast<int>(value);
+    const double x = (127 - value) / 18.0;
+    return static_cast<int>(std::lround(146.0 * x * x * (3.0 - 2.0 * x)));
+}
+
+// The LFO's 128-point sine, scaled to +-127.
+int lfo_sine(unsigned index) {
+    return static_cast<int>(std::lround(127.0 * std::sin(index * 6.283185307179586 / 128.0)));
+}
+
 enum class Stage { off, attack, decay, sustain, release };
 struct Voice {
     Stage stage = Stage::off;
@@ -103,18 +147,19 @@ struct Voice {
     unsigned priority = 0;
     unsigned duty = 0;
     unsigned pan = 64;
-    double velocity = 0;
+    int velocity = silent_level;
     double phase = 0;
     double step = 0;
-    double level = 0;
-    double sustain = 0;
-    double attack = 0;
-    double decay = 0;
-    double release = 0;
-    double release_step = 0;
-    double lfo_phase = 0;
+    double gain = 0;
+    int level = envelope_floor;
+    int attack = 0;
+    int decay = 0;
+    int sustain = 0;
+    int release = 0;
+    unsigned lfo_counter = 0;
+    unsigned lfo_wait = 0;
     double lfo_semitones = 0;
-    std::uint64_t born_tick = 0;
+    int lfo_pan = 0;
     std::uint64_t off_tick = unvisited;
     const detail::Sample* sample = nullptr;
     unsigned noise = 0x7fff;
@@ -123,24 +168,31 @@ struct Voice {
     void begin_release() {
         if (stage != Stage::off && stage != Stage::release) {
             stage = Stage::release;
-            release_step = std::max(level, 0.000001) * release;
+            // A releasing voice is the first one a new note may take.
+            priority = 1;
             tied = false;
         }
     }
 
+    // One driver update. Levels move linearly in decibels, so fades are exponential in amplitude.
     void advance_envelope() {
         switch (stage) {
-        case Stage::attack:
-            level = std::min(1.0, level + attack);
-            if (level == 1.0) stage = Stage::decay;
+        case Stage::attack: {
+            // Each update multiplies the attenuation until its whole centibel changes.
+            const int previous = level >> 7;
+            do {
+                level = level * attack / 256;
+            } while (level != 0 && (level >> 7) == previous);
+            if (level == 0) stage = Stage::decay;
             break;
+        }
         case Stage::decay:
             level = std::max(sustain, level - decay);
             if (level == sustain) stage = Stage::sustain;
             break;
         case Stage::release:
-            level -= release_step;
-            if (level <= 0.0) stage = Stage::off;
+            level -= release;
+            if (level <= envelope_floor) stage = Stage::off;
             break;
         case Stage::off:
         case Stage::sustain:
@@ -161,11 +213,6 @@ int signed_byte(unsigned value) {
     return value < 128 ? static_cast<int>(value) : static_cast<int>(value) - 256;
 }
 
-// Monotone, bounded ADSR approximation. Exact Nitro attenuation curves are a separate fidelity target.
-double envelope_step(unsigned value, unsigned rate, double slow_seconds) {
-    return 1.0 / (1.0 + rate * detail::envelope_seconds(value, slow_seconds));
-}
-
 std::int16_t pcm16(double value) {
     return static_cast<std::int16_t>(std::clamp(value * signal_scale, -32768.0, 32767.0));
 }
@@ -175,7 +222,7 @@ std::int16_t pcm16(double value) {
 struct SequencePlayer::Impl {
     Impl(detail::SequenceInputs source, unsigned rate)
         : input(std::move(source)), sample_rate(rate), tick_threshold(60u * rate),
-          visits(input.commands.size()) {
+          update_frames(rate * driver_update_seconds), visits(input.commands.size()) {
         ended.fill(unvisited);
         start_track(0, input.start);
     }
@@ -183,12 +230,14 @@ struct SequencePlayer::Impl {
     detail::SequenceInputs input;
     unsigned sample_rate;
     unsigned tick_threshold;
+    double update_frames;
+    double update_phase = 0;
     VisitHistory visits;
     std::array<Track, track_count> tracks{};
     std::array<Voice, 16> voices{};
     PlaybackReport status;
     unsigned tempo = 120;
-    unsigned master_volume = 127;
+    int master_level = 0;
     unsigned tick_phase = 0;
     std::uint16_t track_mask = 0xffff;
     bool sequence_ended = false;
@@ -286,7 +335,9 @@ struct SequencePlayer::Impl {
         const auto& track = tracks[voice.track];
         const double semitones = static_cast<int>(voice.key) - static_cast<int>(voice.root)
             + track.bend * (track.bend_range / 128.0) + voice.lfo_semitones;
-        const double base = voice.sample ? voice.sample->rate : 261.625565 * 8.0;
+        // The driver pitches samples from their channel timer; the rate field is a rounded copy.
+        const double base = !voice.sample ? 261.625565 * 8.0
+            : voice.sample->timer ? 16756991.0 / voice.sample->timer : voice.sample->rate;
         // One source step cannot be faster than the DS sound timer clock.
         voice.step = std::min(base * std::exp2(semitones / 12.0), 16756991.0) / sample_rate;
     }
@@ -311,8 +362,7 @@ struct SequencePlayer::Impl {
             auto& candidate = voices[i];
             if (candidate.stage == Stage::off) return &candidate;
             if (!victim || candidate.priority < victim->priority
-                || (candidate.priority == victim->priority
-                    && candidate.level * candidate.velocity < victim->level * victim->velocity)) {
+                || (candidate.priority == victim->priority && candidate.gain < victim->gain)) {
                 victim = &candidate;
             }
         }
@@ -330,7 +380,9 @@ struct SequencePlayer::Impl {
             for (auto& voice : voices) {
                 if (voice.stage != Stage::off && voice.track == id && voice.tied) {
                     voice.key = key;
-                    voice.velocity = midi_value(velocity) / 127.0;
+                    voice.velocity = squared_level(velocity);
+                    voice.lfo_counter = 0;
+                    voice.lfo_wait = 0;
                     voice.off_tick = duration != 0 ? status.ticks + duration : unvisited;
                     tune(voice);
                     return;
@@ -359,26 +411,28 @@ struct SequencePlayer::Impl {
         voice->stage = Stage::attack;
         voice->track = id;
         voice->key = key;
-        voice->root = found->type == 1 ? midi_value(found->root_key) : 60;
+        // Tone and noise zones are pitched from their own root key like samples, with C4 as the base tone.
+        voice->root = midi_value(found->root_key);
         voice->type = found->type;
         voice->priority = track.priority;
         voice->duty = found->wave_id & 7;
         voice->pan = midi_value(found->pan);
-        voice->velocity = midi_value(velocity) / 127.0;
+        voice->velocity = squared_level(velocity);
         voice->sample = found->sample ? &input.samples[*found->sample] : nullptr;
         voice->tied = track.tie;
-        voice->born_tick = status.ticks;
         if (duration != 0) voice->off_tick = status.ticks + duration;
 
         auto envelope = found->envelope;
         for (std::size_t stage = 0; stage < envelope.size(); ++stage) {
             if (track.envelope[stage] != 255) envelope[stage] = track.envelope[stage];
         }
-        voice->attack = envelope_step(envelope[0], sample_rate, 1.0);
-        voice->decay = envelope_step(envelope[1], sample_rate, 2.0);
-        voice->sustain = midi_value(envelope[2]) / 127.0;
-        voice->release = envelope_step(envelope[3], sample_rate, 2.0);
+        voice->attack = attack_rate(envelope[0]);
+        voice->decay = fall_rate(envelope[1]);
+        voice->sustain = squared_level(envelope[2]) * 128;
+        voice->release = fall_rate(envelope[3]);
         tune(*voice);
+        // The driver starts the channel with its first update, so the note sounds from this frame.
+        update_voice(*voice);
     }
 
     void repeat(unsigned id, std::size_t target, bool exportable) noexcept {
@@ -648,8 +702,8 @@ struct SequencePlayer::Impl {
             case 0xc0: track.pan = midi_value(value); event(id, detail::EventKind::pan, track.pan); break;
             case 0xc1: track.volume = midi_value(value); event(id, detail::EventKind::volume, track.volume); break;
             case 0xc2:
-                master_volume = midi_value(value);
-                event(id, detail::EventKind::master_volume, master_volume);
+                master_level = squared_level(value);
+                event(id, detail::EventKind::master_volume, midi_value(value));
                 break;
             case 0xc3: track.transpose = signed_byte(value); break;
             case 0xc4:
@@ -670,10 +724,7 @@ struct SequencePlayer::Impl {
                 break;
             case 0xca: track.mod_depth = midi_value(value); break;
             case 0xcb: track.mod_speed = value; break;
-            case 0xcc:
-                track.mod_type = value;
-                if (value != 0) ++status.unsupported[opcode];
-                break;
+            case 0xcc: track.mod_type = value; break;
             case 0xcd: track.mod_range = value; break;
             case 0xd0: case 0xd1: case 0xd2: case 0xd3:
                 track.envelope[opcode - 0xd0] = midi_value(value);
@@ -685,7 +736,7 @@ struct SequencePlayer::Impl {
             default: ++status.unsupported[opcode]; break;
             }
             // The trace has no LFO, so exports report modulation as unsupported.
-            if (trace && opcode >= 0xca && opcode <= 0xcd && opcode != 0xcc) ++status.unsupported[opcode];
+            if (trace && opcode >= 0xca && opcode <= 0xcd) ++status.unsupported[opcode];
         } else if (opcode == 0xe0 || opcode == 0xe3) {
             if (!read_value(track, 2, value)) return false;
             if (opcode == 0xe0) track.mod_delay = value;
@@ -742,20 +793,39 @@ struct SequencePlayer::Impl {
         if (first_repeat_tick) resolve_export_loop();
     }
 
-    // Nitro updates its LFO every 5 ms with a 128-point sine; its period is 512 / speed updates.
-    void update_vibrato(Voice& voice, const Track& track) noexcept {
-        double semitones = 0;
-        if (track.mod_type == 0 && track.mod_depth != 0
-            && status.ticks >= voice.born_tick + track.mod_delay) {
-            voice.lfo_phase += track.mod_speed * (200.0 / 512.0) / sample_rate;
-            voice.lfo_phase -= std::floor(voice.lfo_phase);
-            semitones = std::sin(voice.lfo_phase * 6.283185307179586)
-                * track.mod_depth * track.mod_range / 64.0;
+    // The LFO advances once per driver update after a delay of mod_delay updates; its period is
+    // 512 / speed updates. Depth times range is in 1/256 of the pitch, volume or pan swing below.
+    int update_lfo(Voice& voice, const Track& track) noexcept {
+        if (track.mod_depth == 0) return 0;
+        if (voice.lfo_wait < track.mod_delay) {
+            ++voice.lfo_wait;
+            return 0;
         }
+        const int value = lfo_sine(voice.lfo_counter >> 8) * static_cast<int>(track.mod_range * track.mod_depth);
+        voice.lfo_counter = (voice.lfo_counter + (track.mod_speed << 6)) % 0x8000;
+        return value;
+    }
+
+    // Envelope and LFO, then the channel volume from the envelope, velocity and track, master and
+    // sequence levels.
+    void update_voice(Voice& voice) noexcept {
+        voice.advance_envelope();
+        if (voice.stage == Stage::off) return;
+        const auto& track = tracks[voice.track];
+        const int lfo = update_lfo(voice, track);
+        // Pitch swings in 1/64 semitones (one semitone at full depth), volume up to 6 dB, pan in pan steps.
+        const double semitones = track.mod_type == 0 ? (lfo >> 8) / 64.0 : 0.0;
         if (semitones != voice.lfo_semitones) {
             voice.lfo_semitones = semitones;
             tune(voice);
         }
+        voice.lfo_pan = track.mod_type == 2 ? lfo >> 8 : 0;
+        const int tremolo = track.mod_type == 1 ? (lfo * 60) >> 14 : 0;
+        // Unclamped, so a zero level's mute outweighs any tremolo swing.
+        const int channel = master_level + linear_level(input.volume) + squared_level(track.volume)
+            + squared_level(track.expression);
+        const int total = std::min((voice.level >> 7) + voice.velocity + channel + tremolo, 0);
+        voice.gain = total <= silent_level ? 0.0 : std::pow(10.0, total / 200.0);
     }
 
     double oscillator(Voice& voice) noexcept {
@@ -804,20 +874,22 @@ struct SequencePlayer::Impl {
         }
         if (status.state != PlaybackState::playing) return false;
 
+        update_phase += 1.0;
+        const bool update = update_phase >= update_frames;
+        if (update) update_phase -= update_frames;
+
         double left = 0;
         double right = 0;
         bool audible_voice = false;
         for (auto& voice : voices) {
             if (voice.stage == Stage::off) continue;
-            voice.advance_envelope();
+            if (update) update_voice(voice);
             if (voice.stage == Stage::off) continue;
             audible_voice = true;
             const auto& track = tracks[voice.track];
-            update_vibrato(voice, track);
-            const double pan = std::clamp(static_cast<int>(track.pan + voice.pan) - 64, 0, 127) / 127.0;
-            const double level = voice.velocity * voice.level * track.volume * track.expression
-                * master_volume * midi_value(input.volume) / (127.0 * 127.0 * 127.0 * 127.0);
-            const double signal = oscillator(voice) * level;
+            const double pan = std::clamp(static_cast<int>(track.pan + voice.pan) - 64 + voice.lfo_pan, 0, 127)
+                / 127.0;
+            const double signal = oscillator(voice) * voice.gain;
             left += signal * (1.0 - pan);
             right += signal * pan;
         }
