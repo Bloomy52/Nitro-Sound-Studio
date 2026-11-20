@@ -1,5 +1,6 @@
 #include "export_sf2.h"
 #include "audio_output.h"
+#include "driver_curves.h"
 #include "sequence_inputs.h"
 
 #include <algorithm>
@@ -15,6 +16,7 @@ namespace ds_studio {
 namespace {
 
 using Bytes = std::vector<std::uint8_t>;
+using namespace detail::driver;
 
 void text(Bytes& bytes, std::string_view value) {
     bytes.insert(bytes.end(), value.begin(), value.end());
@@ -105,7 +107,9 @@ struct SamplePool {
         dword(headers, end);
         dword(headers, loop_start);
         dword(headers, loop_end);
-        dword(headers, sample.rate);
+        // The channel timer is the true rate; the rate field is rounded and can be 4 cents off.
+        dword(headers, sample.timer ? static_cast<std::uint32_t>(std::lround(16756991.0 / sample.timer))
+                                    : sample.rate);
         headers.push_back(60);
         headers.push_back(0);
         word(headers, 0);
@@ -117,10 +121,19 @@ struct SamplePool {
 struct ZoneTable {
     Bytes bags;
     Bytes generators;
+    Bytes modulators;
 
     void bag() {
         word(bags, index16(generators.size() / 4));
-        word(bags, 0); // No custom modulators.
+        word(bags, index16(modulators.size() / 10));
+    }
+
+    void modulator(std::uint16_t source, std::uint16_t destination, int amount) {
+        word(modulators, source);
+        word(modulators, destination);
+        word(modulators, static_cast<std::uint16_t>(amount));
+        word(modulators, 0); // No amount source.
+        word(modulators, 0); // Linear transform.
     }
 
     void generator(std::uint16_t opcode, int value) {
@@ -135,6 +148,7 @@ struct ZoneTable {
     void finish() {
         bag();
         generator(0, 0);
+        modulators.insert(modulators.end(), 10, 0);
     }
 };
 
@@ -143,25 +157,49 @@ int timecents(double seconds) {
         : std::max(-12000, static_cast<int>(std::lround(1200 * std::log2(seconds))));
 }
 
+// Time for the driver's attack to reach full level. Its first update runs as the note starts.
+int attack_timecents(unsigned value) {
+    const int rate = attack_rate(value);
+    unsigned updates = 0;
+    for (int level = envelope_floor; level != 0; ++updates) level = attack_step(level, rate);
+    return timecents((updates - 1) * driver_update_seconds);
+}
+
+// SoundFont players (FluidSynth, spessasynth) time decay and release over a 96 dB fade, linear in dB as
+// on the driver, so the time for 960 cB keeps the driver's fade speed.
+constexpr int fade_range = 960;
+
+int fall_timecents(unsigned value) {
+    return timecents(fade_range * 128.0 / fall_rate(value) * driver_update_seconds);
+}
+
+// The driver's sustain level as attenuation; a zero sustain fades out completely.
 int sustain_attenuation(unsigned value) {
-    return value == 0 ? 1440
-        : static_cast<int>(std::lround(-200 * std::log10(std::min(127u, value) / 127.0)));
+    return std::min(-squared_level(value), fade_range);
 }
 
 void instrument_zone(ZoneTable& table, const detail::Zone& zone, unsigned sample, bool loop) {
     enum Generator {
-        pan = 17, attack = 34, decay = 36, sustain = 37, release = 38, key_range = 43,
-        sample_id = 53, sample_modes = 54, root_key = 58
+        pan = 17, vibrato_frequency = 24, attack = 34, decay = 36, sustain = 37, release = 38,
+        key_range = 43, sample_id = 53, sample_modes = 54, root_key = 58
     };
     table.bag();
+    // The modulation wheel replaces the default 50 cent vibrato with the driver's semitone at 127.
+    constexpr std::uint16_t modulation_wheel = 0x0081;
+    constexpr std::uint16_t vibrato_to_pitch = 6;
+    table.modulator(modulation_wheel, vibrato_to_pitch, 100);
     table.generator(key_range, static_cast<int>(zone.low_key | (zone.high_key << 8)));
+    // The driver's default LFO speed of 16: one cycle per 32 updates, 6 Hz.
+    table.generator(vibrato_frequency, static_cast<int>(std::lround(
+        1200 * std::log2(1.0 / (32 * driver_update_seconds) / 8.176))));
     table.generator(pan, (static_cast<int>(std::min(127u, zone.pan)) - 64) * 500 / 64);
-    table.generator(attack, timecents(detail::envelope_seconds(zone.envelope[0], 1.0)));
-    table.generator(decay, timecents(detail::envelope_seconds(zone.envelope[1], 2.0)));
+    table.generator(attack, attack_timecents(zone.envelope[0]));
+    table.generator(decay, fall_timecents(zone.envelope[1]));
     table.generator(sustain, sustain_attenuation(zone.envelope[2]));
-    table.generator(release, timecents(detail::envelope_seconds(zone.envelope[3], 2.0)));
+    table.generator(release, fall_timecents(zone.envelope[3]));
     table.generator(sample_modes, loop ? 1 : 0);
-    table.generator(root_key, zone.type == 1 ? std::min(127u, zone.root_key) : 60);
+    // Tone and noise samples play C4 at their root key, as in playback.
+    table.generator(root_key, std::min(127u, zone.root_key));
     table.generator(sample_id, static_cast<int>(sample)); // Required final generator in this zone.
 }
 
@@ -291,7 +329,7 @@ SoundFontReport export_sf2(const std::filesystem::path& archive, std::uint32_t b
     chunk(pdta, "pgen", preset_zones.generators);
     chunk(pdta, "inst", instruments);
     chunk(pdta, "ibag", instrument_zones.bags);
-    chunk(pdta, "imod", terminal_modulator);
+    chunk(pdta, "imod", instrument_zones.modulators);
     chunk(pdta, "igen", instrument_zones.generators);
     chunk(pdta, "shdr", samples.headers);
 

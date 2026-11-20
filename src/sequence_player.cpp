@@ -1,4 +1,5 @@
 #include "sequence_player.h"
+#include "driver_curves.h"
 #include "sequence_inputs.h"
 #include "sequence_trace.h"
 
@@ -11,16 +12,12 @@
 namespace ds_studio {
 namespace {
 
+using namespace detail::driver;
+
 constexpr unsigned track_count = 16;
 constexpr auto unvisited = std::numeric_limits<std::uint64_t>::max();
 constexpr double signal_scale = 8192.0;
 constexpr std::size_t trace_event_limit = 250000;
-// The driver updates envelopes and levels every 64 * 2728 cycles of the 33.51 MHz ARM7 clock.
-constexpr double driver_update_seconds = 64.0 * 2728.0 / 33513982.0;
-// Driver levels are centibels (tenths of a decibel); the hardware is silent at -72.3 dB.
-constexpr int silent_level = -723;
-// Envelope levels keep 7 fraction bits below the centibel.
-constexpr int envelope_floor = silent_level * 128;
 
 struct Visit {
     std::uint64_t frame = 0;
@@ -99,44 +96,6 @@ struct Track {
     std::size_t depth = 0;
 };
 
-// Centibels for a 0-127 volume, velocity or sustain value: 40 log10(value / 127), so the amplitude is
-// the squared fraction. Zero is silent.
-int squared_level(unsigned value) {
-    value = std::min(value, 127u);
-    if (value == 0) return -32768;
-    return std::max(static_cast<int>(std::lround(400.0 * std::log10(value / 127.0))), silent_level + 1);
-}
-
-// Centibels for a sequence's INFO volume, which scales amplitude linearly.
-int linear_level(unsigned value) {
-    value = std::min(value, 127u);
-    if (value == 0) return -32768;
-    return static_cast<int>(std::lround(200.0 * std::log10(value / 127.0)));
-}
-
-// Envelope level lost per driver update in decay and release (1/128 cB).
-int fall_rate(unsigned value) {
-    value = std::min(value, 127u);
-    if (value == 127) return 0xffff;
-    if (value == 126) return 0x3c00;
-    if (value < 50) return static_cast<int>(value) * 2 + 1;
-    return 0x1e00 / (126 - static_cast<int>(value));
-}
-
-// Attack multiplier per driver update, out of 256. Values up to 108 step linearly; the fast end is a
-// smooth curve that reaches zero (an instant attack) at 127.
-int attack_rate(unsigned value) {
-    value = std::min(value, 127u);
-    if (value < 109) return 255 - static_cast<int>(value);
-    const double x = (127 - value) / 18.0;
-    return static_cast<int>(std::lround(146.0 * x * x * (3.0 - 2.0 * x)));
-}
-
-// The LFO's 128-point sine, scaled to +-127.
-int lfo_sine(unsigned index) {
-    return static_cast<int>(std::lround(127.0 * std::sin(index * 6.283185307179586 / 128.0)));
-}
-
 enum class Stage { off, attack, decay, sustain, release };
 struct Voice {
     Stage stage = Stage::off;
@@ -177,15 +136,10 @@ struct Voice {
     // One driver update. Levels move linearly in decibels, so fades are exponential in amplitude.
     void advance_envelope() {
         switch (stage) {
-        case Stage::attack: {
-            // Each update multiplies the attenuation until its whole centibel changes.
-            const int previous = level >> 7;
-            do {
-                level = level * attack / 256;
-            } while (level != 0 && (level >> 7) == previous);
+        case Stage::attack:
+            level = attack_step(level, attack);
             if (level == 0) stage = Stage::decay;
             break;
-        }
         case Stage::decay:
             level = std::max(sustain, level - decay);
             if (level == sustain) stage = Stage::sustain;
@@ -735,8 +689,15 @@ struct SequencePlayer::Impl {
                 break;
             default: ++status.unsupported[opcode]; break;
             }
-            // The trace has no LFO, so exports report modulation as unsupported.
-            if (trace && opcode >= 0xca && opcode <= 0xcd) ++status.unsupported[opcode];
+            if (trace && opcode >= 0xca && opcode <= 0xcd) {
+                // Pitch depth times range is the modulation wheel, where 127 is one semitone as on the
+                // driver. Other LFO speeds and the volume and pan types are not exported.
+                event(id, detail::EventKind::modulation,
+                      track.mod_type == 0 ? std::min(track.mod_depth * track.mod_range, 127u) : 0);
+                if ((opcode == 0xcb && value != 16) || (opcode == 0xcc && value != 0)) {
+                    ++status.unsupported[opcode];
+                }
+            }
         } else if (opcode == 0xe0 || opcode == 0xe3) {
             if (!read_value(track, 2, value)) return false;
             if (opcode == 0xe0) track.mod_delay = value;

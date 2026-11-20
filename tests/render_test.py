@@ -10,9 +10,10 @@ import wave
 from catalog_test import CLI, assemble_archive, block, nitro_file, record_section
 
 
-def archive(commands, drum=False, bad_loop=False, sample=None, tone_root=60):
+def archive(commands, drum=False, bad_loop=False, sample=None, tone_root=60, adsr=(127, 127, 127, 127),
+            volume=127):
     # Three single-zone instruments use PCM, square wave, and noise respectively.
-    envelope = (60, 127, 127, 127, 127, 64)
+    envelope = (60, *adsr, 64)
     pcm = struct.pack("<HH6B", 0, 0, *envelope)
     square = struct.pack("<HH6B", 3, 0, tone_root, *envelope[1:])
     third = bytes([60, 61]) + struct.pack("<H", 3) + pcm + struct.pack("<H", 1) + pcm if drum else pcm
@@ -26,7 +27,7 @@ def archive(commands, drum=False, bad_loop=False, sample=None, tone_root=60):
     swar = nitro_file(b"SWAR", block(b"DATA", bytes(32) + struct.pack("<II", 1, 64) + sample))
     sequence = nitro_file(b"SSEQ", block(b"DATA", struct.pack("<I", 28) + commands))
     info = record_section(b"INFO", [
-        [struct.pack("<3H4B2x", 0, 0, 0, 127, 64, 64, 0)],
+        [struct.pack("<3H4B2x", 0, 0, 0, volume, 64, 64, 0)],
         [], [struct.pack("<6H", 1, 0, 0, 0xFFFF, 0xFFFF, 0xFFFF)],
         [struct.pack("<HH", 2, 0)], [], [], [], [],
     ])

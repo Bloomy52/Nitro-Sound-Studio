@@ -1,6 +1,7 @@
 """Structural export scenarios for the owner to run with CTest."""
 
 from pathlib import Path
+import math
 import struct
 import subprocess
 import tempfile
@@ -73,8 +74,8 @@ class ExportTest(unittest.TestCase):
         self.directory = Path(directory.name)
         self.source = self.directory / "sequence.sdat"
 
-    def invoke(self, command, commands, name, *options, drum=False):
-        self.source.write_bytes(archive(commands, drum=drum))
+    def invoke(self, command, commands, name, *options, **fixture):
+        self.source.write_bytes(archive(commands, **fixture))
         output = self.directory / name
         result = subprocess.run([str(CLI), command, str(self.source), "0", str(output), *options],
                                 capture_output=True, timeout=15)
@@ -184,9 +185,53 @@ class ExportTest(unittest.TestCase):
             self.assertGreaterEqual(loop_end - loop_start, 32)
             self.assertGreaterEqual(end - loop_end, 8)
             self.assertEqual(pcm[2 * end:2 * (end + 46)], bytes(92))
-        self.assertEqual(samples[0][5], 8000)
+        # The rate comes from the 2094 channel timer, not the rounded 8000 Hz field.
+        self.assertEqual(samples[0][5], round(16756991 / 2094))
+        # Drums stay on an ordinary channel, which honours note-offs, with the kit from bank 0.
         midi = read_midi(self.invoke("export-midi", commands, "drums.mid", drum=True))
-        self.assertEqual([event[3][0] for event in midi if event[2] == 0x99], [60, 61])
+        self.assertFalse(any(status & 15 == 9 for _, _, status, _ in midi if status < 0xf0))
+        self.assertEqual([event[3][0] for event in midi if event[2] == 0x90], [60, 61])
+        self.assertEqual([event[3] for event in midi if event[2] == 0xc0][-1], (2,))
+
+    def soundfont_zones(self, data):
+        riff, = riff_chunks(data)
+        lists = {chunk[:4]: dict(riff_chunks(chunk[4:])) for _, chunk in riff_chunks(riff[1][4:])}
+        tables = lists[b"pdta"]
+        bags = [row[0] for row in struct.iter_unpack("<HH", tables[b"ibag"])]
+        generators = [(op, amount - 65536 if amount >= 32768 else amount)
+                      for op, amount in struct.iter_unpack("<HH", tables[b"igen"])]
+        return [dict(generators[a:b]) for a, b in zip(bags, bags[1:])]
+
+    def test_soundfont_envelopes_follow_the_driver(self):
+        # Attack 127, decay 80, sustain 0 and release 120: an instant attack, then the driver loses
+        # 7680 // 46 and 7680 // 6 (1/128 cB) per 5.2 ms update. Players time a 96 dB fade.
+        update = 64 * 2728 / 33513982
+        timecents = lambda seconds: round(1200 * math.log2(seconds))
+        zones = self.soundfont_zones(self.invoke("export-sf2", bytes([0xff]), "envelope.sf2",
+                                                 adsr=(127, 80, 0, 120), tone_root=72))
+        pcm, tone = zones[0], zones[1]
+        self.assertEqual((pcm[34], pcm[37]), (-12000, 960))
+        self.assertEqual(pcm[36], timecents(960 * 128 / (7680 // 46) * update))
+        self.assertEqual(pcm[38], timecents(960 * 128 / (7680 // 6) * update))
+        self.assertEqual(tone[58], 72)
+
+    def test_vibrato_depth_is_the_modulation_wheel(self):
+        # Depth 100, then range 2 doubles it past the wheel's one-semitone maximum.
+        events = read_midi(self.invoke("export-midi", bytes([0xca, 100, 60, 127, 12, 0xcd, 2, 0xff]),
+                                       "vibrato.mid"))
+        self.assertEqual([(tick, values[1]) for _, tick, status, values in events
+                          if status & 0xf0 == 0xb0 and values[0] == 1], [(0, 100), (12, 127)])
+        riff, = riff_chunks(self.invoke("export-sf2", bytes([0xff]), "vibrato.sf2"))
+        lists = {chunk[:4]: dict(riff_chunks(chunk[4:])) for _, chunk in riff_chunks(riff[1][4:])}
+        modulators = list(struct.iter_unpack("<HHhHH", lists[b"pdta"][b"imod"]))
+        self.assertEqual(modulators, [(0x81, 6, 100, 0, 0)] * 3 + [(0, 0, 0, 0, 0)])
+
+    def test_sequence_volume_folds_into_cc7_as_amplitude(self):
+        # Players square CC7, so a sequence volume of 64 scales it by sqrt(64 / 127).
+        events = read_midi(self.invoke("export-midi", bytes([0xc1, 100, 60, 127, 12, 0xff]), "volume.mid",
+                                       volume=64))
+        self.assertEqual([values[1] for _, _, status, values in events
+                          if status & 0xf0 == 0xb0 and values[0] == 7], [90, 71])
 
 
 if __name__ == "__main__":

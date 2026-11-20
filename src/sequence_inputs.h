@@ -40,6 +40,5 @@ struct SequenceInputs {
 SequenceInputs load_sequence(const std::filesystem::path& path, std::uint32_t index,
                              std::optional<std::uint32_t> effect, bool decode_samples = true);
 SequenceInputs load_bank(const std::filesystem::path& path, std::uint32_t index);
-double envelope_seconds(unsigned value, double slow_seconds);
 
 }

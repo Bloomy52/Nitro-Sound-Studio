@@ -54,5 +54,5 @@ The following are **not** GUI work unless separately authorized: SSEQ interprete
 
 - `SequencePlayer` re-reads and parses the whole SDAT on construction; there is no shared archive handle yet. Do not replace or close an archive under a playing sequence.
 - Not implemented: game-accurate random choices (a fixed seed is used), portamento, sweep pitch, seek, loop playback in the player, STRM.
-- Envelopes, levels and the LFO follow the driver's decibel model (see `milestones/research/M3_PLAYBACK_NOTES.md`), but hardware volume quantization and the exact fast-attack curve are not reproduced. SF2 export still uses the older approximate envelope times. No reference-audio comparison or `sseq2mid -d` comparison has been run.
+- Envelopes, levels and the LFO follow the driver's decibel model (see `milestones/research/M3_PLAYBACK_NOTES.md`), but hardware volume quantization and the exact fast-attack curve are not reproduced. SF2 export uses the same curves, but SoundFont attacks are linear and the LFO is a triangle. No reference-audio comparison or `sseq2mid -d` comparison has been run.
 - Windows/MSVC CI has not run yet.
