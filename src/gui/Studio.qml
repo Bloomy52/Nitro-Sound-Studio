@@ -114,6 +114,31 @@ ApplicationWindow {
                         }
                     }
                 }
+                Btn {
+                    text: studio.songNames !== "" ? qsTr("Names: %1").arg(studio.songNames) : qsTr("Names")
+                    onClicked: namesMenu.popup(x, y + height)
+                    Menu {
+                        id: namesMenu
+                        Instantiator {
+                            model: studio.songNamesOptions
+                            delegate: MenuItem {
+                                text: modelData.label
+                                checkable: true; autoExclusive: true
+                                checked: studio.songNamesChoice === modelData.value
+                                onTriggered: studio.setSongNames(modelData.value)
+                            }
+                            onObjectAdded: function (i, o) { namesMenu.insertItem(i, o) }
+                            onObjectRemoved: function (i, o) { namesMenu.removeItem(o) }
+                        }
+                        MenuSeparator { visible: studio.songNamesSuggestion !== "" }
+                        MenuItem {
+                            visible: studio.songNamesSuggestion !== ""
+                            height: visible ? implicitHeight : 0
+                            text: qsTr("Looks like %1: use its names").arg(studio.songNamesSuggestion)
+                            onTriggered: studio.useSuggestedSongNames()
+                        }
+                    }
+                }
                 Btn { text: qsTr("Close"); enabled: studio.hasArchive; onClicked: studio.closeArchive() }
             }
         }
@@ -207,6 +232,9 @@ ApplicationWindow {
                                 onClicked: studio.select(modelData.id)
                                 onDoubleClicked: { studio.select(modelData.id); if (studio.canPlay && !studio.active) studio.play() }
                             }
+                            ToolTip.visible: rowMouse.containsMouse && modelData.original !== ""
+                            ToolTip.delay: 600
+                            ToolTip.text: qsTr("Original name: %1").arg(modelData.original)
                         }
                         Label {
                             anchors.centerIn: parent; visible: list.count === 0; color: theme.muted

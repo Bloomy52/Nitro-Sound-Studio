@@ -1,12 +1,20 @@
 # The Qt Quick window (option DS_STUDIO_GUI). It plays in-process through ds_studio_playback: no helper binaries.
 qt_standard_project_setup(REQUIRES 6.5)
 
-qt_add_library(ds_studio_gui STATIC StudioController.cpp StudioController.h)
+qt_add_library(ds_studio_gui STATIC StudioController.cpp StudioController.h SongNames.cpp SongNames.h)
 target_include_directories(ds_studio_gui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # Qt's `slots` and `signals` macros would collide with ordinary C++ names in the core headers.
 target_compile_definitions(ds_studio_gui PUBLIC QT_NO_KEYWORDS)
 target_link_libraries(ds_studio_gui PUBLIC ds_studio_playback ds_studio_export Qt6::Core Qt6::Widgets)
 ds_studio_configure(ds_studio_gui)
+
+# Song names (docs/SONG_NAMES.md): every song-names/*.json of the source tree is compiled in as :/song-names.
+# Adding or removing a file there re-runs CMake by itself; with none, the app simply has no built-in names.
+file(GLOB DS_STUDIO_SONG_NAMES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/song-names/*.json")
+if(DS_STUDIO_SONG_NAMES)
+    qt_add_resources(ds_studio_gui song_names PREFIX "/song-names" BASE "${PROJECT_SOURCE_DIR}/song-names"
+                     FILES ${DS_STUDIO_SONG_NAMES})
+endif()
 
 qt_add_executable(ds-studio-gui WIN32 MACOSX_BUNDLE main.cpp)
 set_target_properties(ds-studio-gui PROPERTIES

@@ -1,4 +1,5 @@
 // The controller and the window against the synthetic archive written by tests/gui_fixture.py (DS_STUDIO_FIXTURE).
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QQmlApplicationEngine>
@@ -7,9 +8,11 @@
 #include <QQuickWindow>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "SongNames.h"
 #include "StudioController.h"
 
 static QStringList &qmlMessages()
@@ -47,7 +50,11 @@ class StudioTest : public QObject
     }
 
 private Q_SLOTS:
-    void initTestCase() { QVERIFY2(QFile::exists(fixture()), "run through tests/run_with_fixture.py"); }
+    void initTestCase()
+    {
+        QVERIFY2(QFile::exists(fixture()), "run through tests/run_with_fixture.py");
+        QStandardPaths::setTestModeEnabled(true);  // the controller must not read the developer's own song names
+    }
 
     void opensAndListsTheArchive()
     {
@@ -353,6 +360,173 @@ private Q_SLOTS:
         r.studio.openArchive(fixture());
         QVERIFY(!r.studio.exportWavTo(r.dir.filePath("a.wav")));
         QVERIFY(!r.studio.canExportWav() && !r.studio.canExportMidi() && !r.studio.canExportSoundFont());
+    }
+
+    // ---- song names: display only ---------------------------------------------------------------------------------
+
+    QString fixtureSha() const
+    {
+        QFile f(fixture());
+        return f.open(QIODevice::ReadOnly) ? QString::fromLatin1(QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha256).toHex())
+                                           : QString();
+    }
+
+    static void writeFile(const QString &path, const QByteArray &bytes)
+    {
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(bytes);
+    }
+
+    static QVariantList factsNamed(StudioController &s, const QStringList &labels)
+    {
+        QVariantList out;
+        for (const auto &d : s.details()) {
+            if (labels.contains(d.toMap().value("label").toString())) out << d;
+        }
+        return out;
+    }
+
+    void songNamesTitleSequencesAndStreamsAndLeaveTheLinksAlone()
+    {
+        Rig r;
+        QVERIFY(r.studio.openArchive(fixture()));
+        const auto firstSeq = r.studio.entries().at(0).toMap();
+        const auto secondSeq = r.studio.entries().at(1).toMap();
+        r.studio.select(firstSeq.value("id").toString());
+        const auto linksBefore = factsNamed(r.studio, {"Bank", "Waves"});
+        QVERIFY(!linksBefore.isEmpty());
+        r.studio.setTab("streams");
+        const auto firstStream = r.studio.entries().at(0).toMap();
+        r.studio.setTab("effects");
+        const auto effectBefore = r.studio.entries().at(0).toMap();
+        r.studio.setTab("sequences");
+        QVERIFY(r.studio.songNames().isEmpty());
+
+        const QString json = QString(R"({"game":"Test Game","match":{"sdatSha256":["%1"]},
+            "sequences":[{"index":%2,"name":"Opening"},{"index":"junk","name":"Broken"},{"name":"No key"},{"index":99,"name":""}],
+            "streams":[{"index":%3,"name":"Credits"}],
+            "effects":[{"index":0,"name":"Must be ignored"}]})")
+                                 .arg(fixtureSha().toUpper()).arg(firstSeq.value("index").toInt()).arg(firstStream.value("index").toInt());
+        QTemporaryDir names;
+        writeFile(names.filePath("test.json"), json.toUtf8());
+        r.studio.loadSongNames({names.path()});
+
+        QCOMPARE(r.studio.songNames(), QString("Test Game"));
+        auto named = r.studio.entries().at(0).toMap();
+        QCOMPARE(named.value("title").toString(), QString("Opening"));
+        QCOMPARE(named.value("original").toString(), firstSeq.value("title").toString());
+        QCOMPARE(named.value("id"), firstSeq.value("id"));          // same entry, same selection key
+        QCOMPARE(named.value("subtitle"), firstSeq.value("subtitle"));  // the bank it links to is unchanged
+        QCOMPARE(r.studio.entries().at(1).toMap().value("title"), secondSeq.value("title"));
+        QVERIFY(r.studio.entries().at(1).toMap().value("original").toString().isEmpty());
+
+        // The filter finds a song by either name; the bank and wave links read the same as before.
+        r.studio.search("Opening");
+        QCOMPARE(r.studio.entries().size(), 1);
+        r.studio.search(firstSeq.value("title").toString());
+        QCOMPARE(r.studio.entries().size(), 1);
+        r.studio.search("");
+        r.studio.select(firstSeq.value("id").toString());
+        QCOMPARE(r.studio.title(), QString("Opening"));
+        QCOMPARE(factsNamed(r.studio, {"Bank", "Waves"}), linksBefore);
+        QCOMPARE(factsNamed(r.studio, {"Original name"}).size(), 1);
+
+        r.studio.setTab("streams");
+        QCOMPARE(r.studio.entries().at(0).toMap().value("title").toString(), QString("Credits"));
+        QCOMPARE(r.studio.entries().at(0).toMap().value("id"), firstStream.value("id"));
+        r.studio.setTab("effects");
+        QCOMPARE(r.studio.entries().at(0).toMap(), effectBefore);
+        r.studio.setTab("banks");
+        QVERIFY(r.studio.entries().at(0).toMap().value("original").toString().isEmpty());
+
+        // None restores every name; Auto brings the file back.
+        r.studio.setTab("sequences");
+        r.studio.setSongNames("none");
+        QVERIFY(r.studio.songNames().isEmpty());
+        QCOMPARE(r.studio.entries().at(0).toMap().value("title"), firstSeq.value("title"));
+        QCOMPARE(r.studio.title(), firstSeq.value("title").toString());
+        r.studio.setSongNames("auto");
+        QCOMPARE(r.studio.entries().at(0).toMap().value("title").toString(), QString("Opening"));
+        r.studio.setSongNames("No such game");
+        QVERIFY(r.studio.songNames().isEmpty());
+    }
+
+    void aFileNameOnlySuggestsNames()
+    {
+        Rig r;
+        QTemporaryDir names;
+        const QString name = QFileInfo(fixture()).fileName().toLower();
+        writeFile(names.filePath("guess.json"),
+                  QString(R"({"game":"Guess","match":{"fileNames":["%1"]},"sequences":[{"index":0,"name":"Guessed"}]})")
+                      .arg(name).toUtf8());
+        r.studio.loadSongNames({names.path()});
+        QVERIFY(r.studio.openArchive(fixture()));
+        QVERIFY(r.studio.songNames().isEmpty());  // never applied by itself
+        QCOMPARE(r.studio.songNamesSuggestion(), QString("Guess"));
+        const auto before = r.studio.entries().at(0).toMap().value("title").toString();
+        r.studio.useSuggestedSongNames();
+        QCOMPARE(r.studio.songNames(), QString("Guess"));
+        QVERIFY(r.studio.entries().at(0).toMap().value("title").toString() != before);
+        QCOMPARE(r.studio.songNamesOptions().size(), 3);  // Auto, None, Guess
+    }
+
+    void builtInSongNamesAreLoadedFromTheResource()
+    {
+        // Every song-names/*.json of the source tree is compiled in; with none there is nothing to check.
+        const auto compiled = QDir(":/song-names").entryList({"*.json"}).size();
+        Rig r;
+        QCOMPARE(r.studio.songNamesOptions().size(), 2 + compiled);  // Auto, None, then one per game
+    }
+
+    void theSongNamesChoiceIsRemembered()
+    {
+        QTemporaryDir dir;
+        const auto file = dir.filePath("s.ini");
+        {
+            QSettings settings(file, QSettings::IniFormat);
+            StudioController a(&settings, true);
+            a.setSongNames("none");
+        }
+        QSettings settings(file, QSettings::IniFormat);
+        StudioController b(&settings, true);
+        QCOMPARE(b.songNamesChoice(), QString("none"));
+    }
+
+    void songNameFilesAreParsedStrictly()
+    {
+        QString why;
+        QVERIFY(!ds_studio::parseSongNames("[1]", "a.json", why));
+        QVERIFY(!ds_studio::parseSongNames("{\"game\":\"G\",\"version\":2}", "a.json", why));
+        QVERIFY(why.contains("version 2"));
+        QVERIFY(!ds_studio::parseSongNames("{\"sequences\":[]}", "a.json", why));
+        QVERIFY(why.contains("no \"game\""));
+
+        const auto n = ds_studio::parseSongNames(
+            R"({"game":"G","sequences":[
+                 {"index":"0005","symbol":"SEQ_A","name":"A"},{"symbol":"SEQ_B","name":"B"},
+                 {"index":7,"name":"   "},{"index":70000,"name":"far"},{"symbol":"  ","name":"blank"},{"name":"x"}]})",
+            "a.json", why);
+        QVERIFY(n);
+        QCOMPARE(n->skipped, 3);  // out of range, blank symbol, no key; the empty name is only a spot not filled in
+        using ds_studio::NamedKind;
+        QCOMPARE(ds_studio::songName(*n, NamedKind::sequence, 5, ""), QString("A"));
+        QCOMPARE(ds_studio::songName(*n, NamedKind::sequence, 1, "SEQ_B"), QString("B"));
+        QCOMPARE(ds_studio::songName(*n, NamedKind::sequence, 5, "SEQ_B"), QString("B"));  // a symbol hit wins
+        QCOMPARE(ds_studio::songName(*n, NamedKind::sequence, 5, "SEQ_OTHER"), QString("A"));  // else the index
+        QVERIFY(ds_studio::songName(*n, NamedKind::stream, 5, "SEQ_A").isEmpty());  // sequences and streams are apart
+        QVERIFY(ds_studio::songName(*n, NamedKind::sequence, 6, "").isEmpty());
+
+        // A later file of the same game replaces an earlier one.
+        QTemporaryDir first, second;
+        writeFile(first.filePath("a.json"), R"({"game":"G","sequences":[{"index":1,"name":"Old"}]})");
+        writeFile(second.filePath("a.json"), R"({"game":"g","sequences":[{"index":1,"name":"New"}]})");
+        writeFile(second.filePath("bad.json"), "nope");
+        QStringList notes;
+        const auto all = ds_studio::loadSongNames({first.path(), second.path(), "/no/such/folder"}, notes);
+        QCOMPARE(all.size(), 1);
+        QCOMPARE(ds_studio::songName(all.first(), NamedKind::sequence, 1, ""), QString("New"));
+        QCOMPARE(notes.size(), 1);
     }
 
     void settingsPersist()
