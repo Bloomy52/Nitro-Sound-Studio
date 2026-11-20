@@ -201,15 +201,15 @@ class ExportTest(unittest.TestCase):
 
     def test_soundfont_envelopes_follow_the_driver(self):
         # Attack 127, decay 80, sustain 0 and release 120: an instant attack, then the driver loses
-        # 7680 // 46 and 7680 // 6 (1/128 cB) per 5.2 ms update. SoundFont times are per 100 dB.
+        # 7680 // 46 and 7680 // 6 (1/128 cB) per 5.2 ms update. Players time a 96 dB fade.
         update = 64 * 2728 / 33513982
         timecents = lambda seconds: round(1200 * math.log2(seconds))
         zones = self.soundfont_zones(self.invoke("export-sf2", bytes([0xff]), "envelope.sf2",
                                                  adsr=(127, 80, 0, 120), tone_root=72))
         pcm, tone = zones[0], zones[1]
-        self.assertEqual((pcm[34], pcm[37]), (-12000, 1000))
-        self.assertEqual(pcm[36], timecents(1000 * 128 / (7680 // 46) * update))
-        self.assertEqual(pcm[38], timecents(1000 * 128 / (7680 // 6) * update))
+        self.assertEqual((pcm[34], pcm[37]), (-12000, 960))
+        self.assertEqual(pcm[36], timecents(960 * 128 / (7680 // 46) * update))
+        self.assertEqual(pcm[38], timecents(960 * 128 / (7680 // 6) * update))
         self.assertEqual(tone[58], 72)
 
     def test_vibrato_depth_is_the_modulation_wheel(self):

@@ -165,14 +165,17 @@ int attack_timecents(unsigned value) {
     return timecents((updates - 1) * driver_update_seconds);
 }
 
-// SoundFont decay and release times are for a full 100 dB fade, linear in dB as on the driver.
+// SoundFont players (FluidSynth, spessasynth) time decay and release over a 96 dB fade, linear in dB as
+// on the driver, so the time for 960 cB keeps the driver's fade speed.
+constexpr int fade_range = 960;
+
 int fall_timecents(unsigned value) {
-    return timecents(1000.0 * 128.0 / fall_rate(value) * driver_update_seconds);
+    return timecents(fade_range * 128.0 / fall_rate(value) * driver_update_seconds);
 }
 
 // The driver's sustain level as attenuation; a zero sustain fades out completely.
 int sustain_attenuation(unsigned value) {
-    return std::min(-squared_level(value), 1000);
+    return std::min(-squared_level(value), fade_range);
 }
 
 void instrument_zone(ZoneTable& table, const detail::Zone& zone, unsigned sample, bool loop) {
