@@ -132,6 +132,11 @@ int attack_rate(unsigned value) {
     return static_cast<int>(std::lround(146.0 * x * x * (3.0 - 2.0 * x)));
 }
 
+// The LFO's 128-point sine, scaled to +-127.
+int lfo_sine(unsigned index) {
+    return static_cast<int>(std::lround(127.0 * std::sin(index * 6.283185307179586 / 128.0)));
+}
+
 enum class Stage { off, attack, decay, sustain, release };
 struct Voice {
     Stage stage = Stage::off;
@@ -151,9 +156,10 @@ struct Voice {
     int decay = 0;
     int sustain = 0;
     int release = 0;
-    double lfo_phase = 0;
+    unsigned lfo_counter = 0;
+    unsigned lfo_wait = 0;
     double lfo_semitones = 0;
-    std::uint64_t born_tick = 0;
+    int lfo_pan = 0;
     std::uint64_t off_tick = unvisited;
     const detail::Sample* sample = nullptr;
     unsigned noise = 0x7fff;
@@ -375,6 +381,8 @@ struct SequencePlayer::Impl {
                 if (voice.stage != Stage::off && voice.track == id && voice.tied) {
                     voice.key = key;
                     voice.velocity = squared_level(velocity);
+                    voice.lfo_counter = 0;
+                    voice.lfo_wait = 0;
                     voice.off_tick = duration != 0 ? status.ticks + duration : unvisited;
                     tune(voice);
                     return;
@@ -412,7 +420,6 @@ struct SequencePlayer::Impl {
         voice->velocity = squared_level(velocity);
         voice->sample = found->sample ? &input.samples[*found->sample] : nullptr;
         voice->tied = track.tie;
-        voice->born_tick = status.ticks;
         if (duration != 0) voice->off_tick = status.ticks + duration;
 
         auto envelope = found->envelope;
@@ -717,10 +724,7 @@ struct SequencePlayer::Impl {
                 break;
             case 0xca: track.mod_depth = midi_value(value); break;
             case 0xcb: track.mod_speed = value; break;
-            case 0xcc:
-                track.mod_type = value;
-                if (value != 0) ++status.unsupported[opcode];
-                break;
+            case 0xcc: track.mod_type = value; break;
             case 0xcd: track.mod_range = value; break;
             case 0xd0: case 0xd1: case 0xd2: case 0xd3:
                 track.envelope[opcode - 0xd0] = midi_value(value);
@@ -732,7 +736,7 @@ struct SequencePlayer::Impl {
             default: ++status.unsupported[opcode]; break;
             }
             // The trace has no LFO, so exports report modulation as unsupported.
-            if (trace && opcode >= 0xca && opcode <= 0xcd && opcode != 0xcc) ++status.unsupported[opcode];
+            if (trace && opcode >= 0xca && opcode <= 0xcd) ++status.unsupported[opcode];
         } else if (opcode == 0xe0 || opcode == 0xe3) {
             if (!read_value(track, 2, value)) return false;
             if (opcode == 0xe0) track.mod_delay = value;
@@ -789,30 +793,37 @@ struct SequencePlayer::Impl {
         if (first_repeat_tick) resolve_export_loop();
     }
 
-    // Nitro updates its LFO every 5 ms with a 128-point sine; its period is 512 / speed updates.
-    void update_vibrato(Voice& voice, const Track& track) noexcept {
-        double semitones = 0;
-        if (track.mod_type == 0 && track.mod_depth != 0
-            && status.ticks >= voice.born_tick + track.mod_delay) {
-            voice.lfo_phase += track.mod_speed * (200.0 / 512.0) / sample_rate;
-            voice.lfo_phase -= std::floor(voice.lfo_phase);
-            semitones = std::sin(voice.lfo_phase * 6.283185307179586)
-                * track.mod_depth * track.mod_range / 64.0;
+    // The LFO advances once per driver update after a delay of mod_delay updates; its period is
+    // 512 / speed updates. Depth times range is in 1/256 of the pitch, volume or pan swing below.
+    int update_lfo(Voice& voice, const Track& track) noexcept {
+        if (track.mod_depth == 0) return 0;
+        if (voice.lfo_wait < track.mod_delay) {
+            ++voice.lfo_wait;
+            return 0;
         }
-        if (semitones != voice.lfo_semitones) {
-            voice.lfo_semitones = semitones;
-            tune(voice);
-        }
+        const int value = lfo_sine(voice.lfo_counter >> 8) * static_cast<int>(track.mod_range * track.mod_depth);
+        voice.lfo_counter = (voice.lfo_counter + (track.mod_speed << 6)) % 0x8000;
+        return value;
     }
 
-    // Envelope, then the channel volume from the envelope, velocity and track, master and sequence levels.
+    // Envelope and LFO, then the channel volume from the envelope, velocity and track, master and
+    // sequence levels.
     void update_voice(Voice& voice) noexcept {
         voice.advance_envelope();
         if (voice.stage == Stage::off) return;
         const auto& track = tracks[voice.track];
+        const int lfo = update_lfo(voice, track);
+        // Pitch swings in 1/64 semitones (one semitone at full depth), volume up to 6 dB, pan in pan steps.
+        const double semitones = track.mod_type == 0 ? (lfo >> 8) / 64.0 : 0.0;
+        if (semitones != voice.lfo_semitones) {
+            voice.lfo_semitones = semitones;
+            tune(voice);
+        }
+        voice.lfo_pan = track.mod_type == 2 ? lfo >> 8 : 0;
+        const int tremolo = track.mod_type == 1 ? (lfo * 60) >> 14 : 0;
         const int channel = std::max(master_level + linear_level(input.volume) + squared_level(track.volume)
             + squared_level(track.expression), silent_level);
-        const int total = (voice.level >> 7) + voice.velocity + channel;
+        const int total = std::min((voice.level >> 7) + voice.velocity + channel + tremolo, 0);
         voice.gain = total <= silent_level ? 0.0 : std::pow(10.0, total / 200.0);
     }
 
@@ -875,8 +886,8 @@ struct SequencePlayer::Impl {
             if (voice.stage == Stage::off) continue;
             audible_voice = true;
             const auto& track = tracks[voice.track];
-            update_vibrato(voice, track);
-            const double pan = std::clamp(static_cast<int>(track.pan + voice.pan) - 64, 0, 127) / 127.0;
+            const double pan = std::clamp(static_cast<int>(track.pan + voice.pan) - 64 + voice.lfo_pan, 0, 127)
+                / 127.0;
             const double signal = oscillator(voice) * voice.gain;
             left += signal * (1.0 - pan);
             right += signal * pan;

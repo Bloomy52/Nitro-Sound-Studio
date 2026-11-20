@@ -153,6 +153,19 @@ class RenderTest(unittest.TestCase):
         self.assertNotEqual(renders["plain"], renders["vibrato"])
         self.assertEqual(renders["plain"], renders["delayed"])
 
+    def test_vibrato_depth_matches_the_driver(self):
+        def frequency(commands, name):
+            frames = self.render_frames(commands, name)
+            left = struct.unpack_from("<{}h".format(2 * 8000), frames, 44)[::2]
+            # Speed 1 peaks after 128 updates (0.67 s); measure the square's rising edges around it.
+            edges = [i for i in range(4800, 5870) if left[i - 1] <= 0 < left[i]]
+            return (len(edges) - 1) / (edges[-1] - edges[0])
+        note = bytes([0x81, 1, 60, 127, 96, 0xFF])
+        plain = frequency(note, "plain.wav")
+        # Full depth at range 1 swings 63/64 of a semitone.
+        vibrato = frequency(bytes([0xCA, 127, 0xCB, 1]) + note, "vibrato.wav")
+        self.assertAlmostEqual(vibrato / plain, 2 ** (63 / 64 / 12), delta=0.006)
+
     def test_variables_and_conditional_prefix(self):
         loop = struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 4) + bytes([64] * 16)
         prefix = bytes([0xB0, 0, 2, 0, 0xB1, 0, 3, 0])  # var0 = 2, then += 3
