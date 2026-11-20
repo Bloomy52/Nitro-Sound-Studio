@@ -21,6 +21,16 @@ set_target_properties(ds-studio-gui PROPERTIES
     OUTPUT_NAME "DS Studio"
     MACOSX_BUNDLE_BUNDLE_NAME "DS Studio"
     MACOSX_BUNDLE_GUI_IDENTIFIER "local.dsstudio.studio")
+qt_add_resources(ds-studio-gui app_icon PREFIX "/icons" BASE "${PROJECT_SOURCE_DIR}"
+                 FILES "${PROJECT_SOURCE_DIR}/DS studio icon.png")
+if(APPLE)
+    set_source_files_properties(DSStudio.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(ds-studio-gui PRIVATE DSStudio.icns)
+    set_target_properties(ds-studio-gui PROPERTIES MACOSX_BUNDLE_ICON_FILE "DSStudio.icns")
+elseif(WIN32)
+    enable_language(RC)
+    target_sources(ds-studio-gui PRIVATE DSStudio.rc)
+endif()
 qt_add_qml_module(ds-studio-gui
     URI DSStudio
     VERSION 1.0

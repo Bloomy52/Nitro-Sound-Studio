@@ -1,5 +1,6 @@
 // DS Studio's window: Studio.qml over a StudioController.
 #include <QApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlError>
@@ -25,6 +26,12 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     app.setOrganizationName("DS Studio");
     app.setApplicationName("DS Studio");
+    const QIcon icon(QStringLiteral(":/icons/DS studio icon.png"));
+    app.setWindowIcon(icon);
+    if (smoke && icon.pixmap(32, 32).isNull()) {
+        std::fputs("DS Studio icon failed to load\n", stderr);
+        return 1;
+    }
 
     QSettings settings;
     StudioController studio(&settings, nullDevice || smoke);
