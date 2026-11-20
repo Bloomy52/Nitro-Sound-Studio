@@ -203,6 +203,12 @@ class RenderTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertAlmostEqual(middle(commands, name + ".wav") / full, 0.25, delta=0.01)
 
+    def test_tremolo_cannot_unmute_a_zero_volume(self):
+        # Volume modulation at depth 127, range 16 swings far past the -72.3 dB floor.
+        frames = self.render_frames(bytes([0xC1, 0, 0xCC, 1, 0xCA, 127, 0xCD, 16, 60, 127, 48, 0xFF]),
+                                    "muted.wav")
+        self.assertFalse(any(frames[44:]))
+
     def test_release_fades_in_decibels(self):
         # Release 100 loses 295/128 cB per 5.2 ms update: -11 dB after 0.25 s and silent after 1.6 s.
         frames = self.render_frames(bytes([0xD3, 100, 60, 127, 12, 0xFF]), "release.wav")

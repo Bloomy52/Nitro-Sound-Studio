@@ -821,8 +821,9 @@ struct SequencePlayer::Impl {
         }
         voice.lfo_pan = track.mod_type == 2 ? lfo >> 8 : 0;
         const int tremolo = track.mod_type == 1 ? (lfo * 60) >> 14 : 0;
-        const int channel = std::max(master_level + linear_level(input.volume) + squared_level(track.volume)
-            + squared_level(track.expression), silent_level);
+        // Unclamped, so a zero level's mute outweighs any tremolo swing.
+        const int channel = master_level + linear_level(input.volume) + squared_level(track.volume)
+            + squared_level(track.expression);
         const int total = std::min((voice.level >> 7) + voice.velocity + channel + tremolo, 0);
         voice.gain = total <= silent_level ? 0.0 : std::pow(10.0, total / 200.0);
     }
