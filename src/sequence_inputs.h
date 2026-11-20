@@ -10,6 +10,8 @@ struct Sample {
     std::vector<std::int16_t> pcm;
     std::size_t loop_start = 0;
     std::uint16_t rate = 0;
+    // The channel timer the driver programs; the true rate is 16756991 / timer Hz.
+    std::uint16_t timer = 0;
     bool loop = false;
 };
 

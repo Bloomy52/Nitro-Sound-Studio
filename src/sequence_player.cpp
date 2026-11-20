@@ -286,7 +286,9 @@ struct SequencePlayer::Impl {
         const auto& track = tracks[voice.track];
         const double semitones = static_cast<int>(voice.key) - static_cast<int>(voice.root)
             + track.bend * (track.bend_range / 128.0) + voice.lfo_semitones;
-        const double base = voice.sample ? voice.sample->rate : 261.625565 * 8.0;
+        // The driver pitches samples from their channel timer; the rate field is a rounded copy.
+        const double base = !voice.sample ? 261.625565 * 8.0
+            : voice.sample->timer ? 16756991.0 / voice.sample->timer : voice.sample->rate;
         // One source step cannot be faster than the DS sound timer clock.
         voice.step = std::min(base * std::exp2(semitones / 12.0), 16756991.0) / sample_rate;
     }
@@ -359,7 +361,8 @@ struct SequencePlayer::Impl {
         voice->stage = Stage::attack;
         voice->track = id;
         voice->key = key;
-        voice->root = found->type == 1 ? midi_value(found->root_key) : 60;
+        // Tone and noise zones are pitched from their own root key like samples, with C4 as the base tone.
+        voice->root = midi_value(found->root_key);
         voice->type = found->type;
         voice->priority = track.priority;
         voice->duty = found->wave_id & 7;

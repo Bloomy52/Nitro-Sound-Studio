@@ -10,11 +10,11 @@ import wave
 from catalog_test import CLI, assemble_archive, block, nitro_file, record_section
 
 
-def archive(commands, drum=False, bad_loop=False, sample=None):
+def archive(commands, drum=False, bad_loop=False, sample=None, tone_root=60):
     # Three single-zone instruments use PCM, square wave, and noise respectively.
     envelope = (60, 127, 127, 127, 127, 64)
     pcm = struct.pack("<HH6B", 0, 0, *envelope)
-    square = struct.pack("<HH6B", 3, 0, *envelope)
+    square = struct.pack("<HH6B", 3, 0, tone_root, *envelope[1:])
     third = bytes([60, 61]) + struct.pack("<H", 3) + pcm + struct.pack("<H", 1) + pcm if drum else pcm
     zones = pcm + square + third
     pointers = b"".join(struct.pack("<BHx", kind, 72 + i * 10)
@@ -90,6 +90,17 @@ class RenderTest(unittest.TestCase):
             renders[name] = frames
         self.assertEqual(renders["pcm8"], renders["pcm16"])
         self.assertEqual(renders["pcm8"], renders["adpcm"])
+
+    def test_tone_zones_use_their_root_key(self):
+        renders = []
+        for root, key in ((60, 60), (72, 72)):
+            self.source.write_bytes(archive(bytes([0x81, 1, key, 127, 48, 0xFF]), tone_root=root))
+            path = self.directory / "tone-{}.wav".format(root)
+            result = subprocess.run([str(CLI), "render", str(self.source), "0", str(path),
+                                     "--rate", "8000", "--max-seconds", "1"], capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            renders.append(path.read_bytes())
+        self.assertEqual(renders[0], renders[1])
 
     def test_tied_notes_release_when_their_length_ends(self):
         loop = struct.pack("<BBHHHI", 0, 1, 8000, 2094, 0, 4) + bytes([64] * 16)

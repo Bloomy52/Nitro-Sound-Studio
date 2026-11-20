@@ -73,6 +73,7 @@ Sample decode_wave(const OpenSdat& archive, const Wave& wave) {
     const Payload data{whole.bytes + 12, words * 4};
     Sample result;
     result.rate = wave.sample_rate;
+    result.timer = wave.timer;
     result.loop = wave.loop;
     if (wave.encoding == 0) {
         result.loop_start = static_cast<std::size_t>(wave.loop_start_words) * 4;
