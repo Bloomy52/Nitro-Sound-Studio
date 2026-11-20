@@ -211,6 +211,17 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(pcm[38], timecents(1000 * 128 / (7680 // 6) * update))
         self.assertEqual(tone[58], 72)
 
+    def test_vibrato_depth_is_the_modulation_wheel(self):
+        # Depth 100, then range 2 doubles it past the wheel's one-semitone maximum.
+        events = read_midi(self.invoke("export-midi", bytes([0xca, 100, 60, 127, 12, 0xcd, 2, 0xff]),
+                                       "vibrato.mid"))
+        self.assertEqual([(tick, values[1]) for _, tick, status, values in events
+                          if status & 0xf0 == 0xb0 and values[0] == 1], [(0, 100), (12, 127)])
+        riff, = riff_chunks(self.invoke("export-sf2", bytes([0xff]), "vibrato.sf2"))
+        lists = {chunk[:4]: dict(riff_chunks(chunk[4:])) for _, chunk in riff_chunks(riff[1][4:])}
+        modulators = list(struct.iter_unpack("<HHhHH", lists[b"pdta"][b"imod"]))
+        self.assertEqual(modulators, [(0x81, 6, 100, 0, 0)] * 3 + [(0, 0, 0, 0, 0)])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

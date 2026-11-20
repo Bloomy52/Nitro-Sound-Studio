@@ -174,6 +174,7 @@ void channel_event(Track& track, const detail::SequenceEvent& event, unsigned ch
     case EventKind::bend_range:
         bend_range(track, time, control, value);
         break;
+    case EventKind::modulation: add(track, time, {control, 1, value}); break;
     case EventKind::track_reset:
         add(track, time, {control, 123, 0});
         program(track, time, channel, 0);
@@ -181,6 +182,7 @@ void channel_event(Track& track, const detail::SequenceEvent& event, unsigned ch
         add(track, time, {control, 10, 64});
         add(track, time, {control, 11, 127});
         add(track, time, {0xe0 | channel, 0, 64});
+        add(track, time, {control, 1, 0});
         bend_range(track, time, control, 2);
         break;
     case EventKind::tempo:

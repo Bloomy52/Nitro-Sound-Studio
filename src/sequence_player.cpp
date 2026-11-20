@@ -689,8 +689,15 @@ struct SequencePlayer::Impl {
                 break;
             default: ++status.unsupported[opcode]; break;
             }
-            // The trace has no LFO, so exports report modulation as unsupported.
-            if (trace && opcode >= 0xca && opcode <= 0xcd) ++status.unsupported[opcode];
+            if (trace && opcode >= 0xca && opcode <= 0xcd) {
+                // Pitch depth times range is the modulation wheel, where 127 is one semitone as on the
+                // driver. Other LFO speeds and the volume and pan types are not exported.
+                event(id, detail::EventKind::modulation,
+                      track.mod_type == 0 ? std::min(track.mod_depth * track.mod_range, 127u) : 0);
+                if ((opcode == 0xcb && value != 16) || (opcode == 0xcc && value != 0)) {
+                    ++status.unsupported[opcode];
+                }
+            }
         } else if (opcode == 0xe0 || opcode == 0xe3) {
             if (!read_value(track, 2, value)) return false;
             if (opcode == 0xe0) track.mod_delay = value;

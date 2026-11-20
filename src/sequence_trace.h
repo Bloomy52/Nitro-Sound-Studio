@@ -7,7 +7,7 @@
 namespace ds_studio::detail {
 
 enum class EventKind { note, program, tempo, volume, pan, expression, master_volume, bend, bend_range,
-                       track_reset };
+                       modulation, track_reset };
 
 struct SequenceEvent {
     std::uint32_t tick;
