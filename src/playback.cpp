@@ -232,15 +232,17 @@ void Playback::fill(std::int16_t* output, std::size_t frames) {
 }
 
 void Playback::work(std::unique_ptr<AudioSource> source) {
-    std::vector<std::int16_t> buffer(chunk_frames * 2);
     const auto capacity = ring_.size() / 2;
+    // A slow stream has a ring smaller than one chunk; reads shrink to fit or they would never be allowed.
+    const auto chunk = std::max<std::size_t>(1, std::min<std::size_t>(chunk_frames, capacity));
+    std::vector<std::int16_t> buffer(chunk * 2);
     bool pass_had_audio = false;
     for (;;) {
         std::optional<std::uint64_t> seek;
         {
             std::unique_lock lock(mutex_);
             wake_.wait(lock, [&] {
-                return stop_.load() || seek_to_ || (!ended_ && capacity - count_ >= chunk_frames);
+                return stop_.load() || seek_to_ || (!ended_ && capacity - count_ >= chunk);
             });
             if (stop_) return;
             if (seek_to_) {
@@ -255,11 +257,11 @@ void Playback::work(std::unique_ptr<AudioSource> source) {
             source->seek(*seek);
             pass_had_audio = true;
         }
-        const auto got = source->read(buffer.data(), chunk_frames);
+        const auto got = source->read(buffer.data(), chunk);
         pass_had_audio = pass_had_audio || got > 0;
         bool restart = false, finished = false;
         std::string failure;
-        if (got < chunk_frames) {
+        if (got < chunk) {
             failure = source->error();
             // A pass that made no sound does not repeat, or an empty source would spin.
             if (repeat_.load() && failure.empty() && pass_had_audio) restart = true;

@@ -198,6 +198,19 @@ private Q_SLOTS:
         QCOMPARE(r.studio.selection(), QString("sequence:0"));  // the stream is not in the visible tab: start at the top
     }
 
+    void aSlowAnalysisIsDroppedWhenTheSelectionBecomesABank()
+    {
+        Rig r;
+        r.studio.openArchive(fixture());
+        r.studio.select("sequence:0");  // analysis starts in the background
+        r.studio.select("bank:0");
+        QTest::qWait(500);  // let the worker's result arrive
+        QVERIFY(r.studio.rollNotes().isEmpty());
+        QCOMPARE(r.studio.rollCount(), 0);
+        r.studio.closeArchive();
+        QCOMPARE(r.studio.rollCount(), 0);
+    }
+
     void streamsPlaySeekAndLoop()
     {
         Rig r;
@@ -279,6 +292,22 @@ private Q_SLOTS:
         QVERIFY(check.open(QIODevice::ReadOnly));
         QCOMPARE(check.read(4), QByteArray("MThd"));
         QVERIFY(!QFile::exists(path + ".part"));
+    }
+
+    void aStaleSidecarDoesNotReplaceANewExport()
+    {
+        Rig r;
+        r.studio.openArchive(fixture());
+        r.studio.select("sequence:0");
+        const auto path = r.dir.filePath("fresh.mid");
+        QFile stale(path + ".part");
+        QVERIFY(stale.open(QIODevice::WriteOnly));
+        stale.write("stale");
+        stale.close();
+        QVERIFY(exportTo(r.studio, &StudioController::exportMidiTo, path));
+        QFile out(path);
+        QVERIFY(out.open(QIODevice::ReadOnly));
+        QCOMPARE(out.read(4), QByteArray("MThd"));
     }
 
     void streamsExportToWavButNeverToMidiOrSoundFont()

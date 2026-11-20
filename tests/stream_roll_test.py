@@ -114,6 +114,17 @@ class StreamRollTest(unittest.TestCase):
         result = self.run_cli("play", self.source, 8, "--null-device")
         self.assertEqual(result.returncode, 1)
 
+    def test_stream_below_4096_hz_still_plays(self):
+        # The half-second ring of a slow stream holds fewer frames than one read chunk.
+        data = bytearray(self.source.read_bytes())
+        last = data.rindex(b"STRM")  # the 8000 Hz PCM8 stream
+        struct.pack_into("<H", data, last + 28, 3000)
+        slow = self.directory / "slow.sdat"
+        slow.write_bytes(data)
+        result = self.run_cli("play", slow, 2, "--stream", "--null-device", timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"Finished", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

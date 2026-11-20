@@ -511,7 +511,10 @@ void StudioController::refreshDetails()
 void StudioController::startAnalysis()
 {
     const auto t = target();
-    if (!t || t->kind == QLatin1String("bank")) return;
+    if (!t || t->kind == QLatin1String("bank")) {
+        m_wantedKey.clear();  // a result still in flight belongs to something no longer selected
+        return;
+    }
     m_wantedKey = m_path + QLatin1Char('|') + m_selection;
     if (m_analysisRunning) return;  // analysisDone starts the newest request
     m_rollState = QStringLiteral("building");
@@ -847,16 +850,17 @@ bool StudioController::beginExport(Export what, const QString &file, bool overwr
             ok = false;
             message = QString::fromUtf8(e.what());
         }
-        QMetaObject::invokeMethod(this, [=] { finishExport(message, file, ok); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(this, [=] { finishExport(message, file, ok, replacing); }, Qt::QueuedConnection);
     });
     Q_EMIT changed();
     return true;
 }
 
-void StudioController::finishExport(const QString &message, const QString &file, bool ok)
+void StudioController::finishExport(const QString &message, const QString &file, bool ok, bool replacing)
 {
     if (m_exportThread.joinable()) m_exportThread.join();
-    if (ok && QFileInfo::exists(file + QStringLiteral(".part"))) {
+    if (!ok && replacing) QFile::remove(file + QStringLiteral(".part"));
+    if (ok && replacing) {
         QFile::remove(file);
         if (!QFile::rename(file + QStringLiteral(".part"), file)) {
             ok = false;

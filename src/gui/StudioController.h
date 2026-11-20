@@ -195,7 +195,7 @@ private:
     void tick();
     void endPlayback(const QString &state);
     bool beginExport(Export what, const QString &file, bool overwrite);
-    void finishExport(const QString &message, const QString &file, bool ok);
+    void finishExport(const QString &message, const QString &file, bool ok, bool replacing);
     void browseExport(Export what);
     QString suggestedName(const QString &extension) const;
     void fail(const QString &text);
