@@ -18,6 +18,7 @@
 #include <thread>
 
 #include "playback.h"
+#include "SongNames.h"
 #include "sdat_catalog.h"
 
 class StudioController : public QObject
@@ -30,6 +31,11 @@ class StudioController : public QObject
     Q_PROPERTY(QString archiveSummary READ archiveSummary NOTIFY changed)
     Q_PROPERTY(QStringList warnings READ warnings NOTIFY changed)
     Q_PROPERTY(QStringList recent READ recent NOTIFY changed)
+    // Song names: the file chosen for this archive's sequences and streams (display only)
+    Q_PROPERTY(QString songNames READ songNames NOTIFY libraryChanged)            // the game of the names in use, or empty
+    Q_PROPERTY(QString songNamesChoice READ songNamesChoice NOTIFY libraryChanged)  // "auto", "none" or a game
+    Q_PROPERTY(QString songNamesSuggestion READ songNamesSuggestion NOTIFY libraryChanged)  // a game worth offering, or empty
+    Q_PROPERTY(QVariantList songNamesOptions READ songNamesOptions NOTIFY libraryChanged)  // maps with value and label
     // The library: tab is "sequences", "effects", "streams" or "banks"
     Q_PROPERTY(QString tab READ tab NOTIFY libraryChanged)
     Q_PROPERTY(QString query READ query NOTIFY libraryChanged)
@@ -94,6 +100,10 @@ public:
     QString archiveSummary() const;
     QStringList warnings() const { return m_warnings; }
     QStringList recent() const { return m_recent; }
+    QString songNames() const;
+    QString songNamesChoice() const { return m_songNamesChoice; }
+    QString songNamesSuggestion() const;
+    QVariantList songNamesOptions() const;
     QString tab() const { return m_tab; }
     QString query() const { return m_query; }
     QVariantList entries() const { return m_visible; }
@@ -144,6 +154,10 @@ public Q_SLOTS:
     void browse();                      // an open dialog, then openArchive
     bool openArchive(const QString &pathOrUrl);
     void closeArchive();
+    // Reads every *.json of these folders (the constructor reads the built-in :/song-names); later folders win per game.
+    void loadSongNames(const QStringList &folders);
+    void setSongNames(const QString &choice);  // "auto", "none" or a game
+    void useSuggestedSongNames();
     void setTab(const QString &tab);
     void search(const QString &text);
     void select(const QString &id);
@@ -179,6 +193,8 @@ private:
     enum class Export { wav, midi, soundfont };
 
     void rebuildLibrary();
+    void chooseSongNames();
+    QString label(const ds_studio::Asset &asset) const;  // a sequence's or stream's song name, else its own name
     void applyFilter();
     const ds_studio::Asset *asset(ds_studio::AssetKind kind, std::uint32_t index) const;
     struct Target {
@@ -187,6 +203,7 @@ private:
         std::optional<std::uint32_t> effect;
         std::optional<std::uint32_t> bank;  // the SBNK INFO index a SoundFont would hold
         QString name;
+        QString original;  // the SDAT's own name when a song name replaced it
     };
     std::optional<Target> target() const;
     void refreshDetails();
@@ -210,6 +227,10 @@ private:
     QString m_path;
     QStringList m_warnings, m_recent;
     QVariantList m_all, m_visible, m_details;
+    QList<ds_studio::SongNames> m_songNameFiles;
+    QStringList m_songNameNotes;
+    QString m_songNamesChoice = QStringLiteral("auto");
+    int m_songNamesActive = -1, m_songNamesSuggested = -1;  // indexes into m_songNameFiles
     QString m_tab = QStringLiteral("sequences"), m_query, m_selection;
     QString m_state = QStringLiteral("Ready"), m_error, m_status, m_lastExport, m_backend;
 

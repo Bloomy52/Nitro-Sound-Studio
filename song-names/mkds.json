@@ -1,0 +1,320 @@
+{
+  "version": 1,
+  "game": "Mario Kart DS",
+  "match": {
+    "sdatSha256": [
+      "8ede08fbf97647c06a88b06f86fcee8ab74024aea9b87d1d5572f4239792d9eb"
+    ],
+    "fileNames": [
+      "mkds.sdat",
+      "sound_data.sdat"
+    ]
+  },
+  "sequences": [
+    {
+      "index": 0,
+      "name": "Title Theme"
+    },
+    {
+      "index": 1,
+      "name": "Select Menu"
+    },
+    {
+      "index": 2,
+      "name": "Multiplayer Menu"
+    },
+    {
+      "index": 3,
+      "name": "Nintendo WFC Menu"
+    },
+    {
+      "index": 4,
+      "name": "Options Menu"
+    },
+    {
+      "index": 5,
+      "name": "Options Menu (Unused)"
+    },
+    {
+      "index": 6,
+      "name": "Records Menu"
+    },
+    {
+      "index": 7,
+      "name": "Starting Grid (Grand Prix)"
+    },
+    {
+      "index": 8,
+      "name": "Course Intro 1"
+    },
+    {
+      "index": 9,
+      "name": "Course Intro 2"
+    },
+    {
+      "index": 10,
+      "name": "Course Intro (Wario Stadium)"
+    },
+    {
+      "index": 11,
+      "name": "Starting Grid (Versus)"
+    },
+    {
+      "index": 12,
+      "name": "Starting Grid (Missions and Battle)"
+    },
+    {
+      "index": 13,
+      "name": "Course Intro (Battle)"
+    },
+    {
+      "index": 14,
+      "name": "Mission Boss Intro"
+    },
+    {
+      "index": 15,
+      "name": "Cheep Cheep Beach"
+    },
+    {
+      "index": 16,
+      "name": "Yoshi Falls"
+    },
+    {
+      "index": 17,
+      "name": "Delfino Square"
+    },
+    {
+      "index": 18,
+      "name": "Airship Fortress"
+    },
+    {
+      "index": 19,
+      "name": "Waluigi Pinball / Wario Stadium"
+    },
+    {
+      "index": 20,
+      "name": "Peach Gardens"
+    },
+    {
+      "index": 21,
+      "name": "Luigi's Mansion"
+    },
+    {
+      "index": 22,
+      "name": "SNES Mario Circuit 1"
+    },
+    {
+      "index": 23,
+      "name": "SNES Koopa Beach 2"
+    },
+    {
+      "index": 24,
+      "name": "SNES Donut Plains 1"
+    },
+    {
+      "index": 25,
+      "name": "SNES Choco Island 2"
+    },
+    {
+      "index": 26,
+      "name": "GBA Peach Circuit / Luigi Circuit"
+    },
+    {
+      "index": 27,
+      "name": "GBA Bowser Castle 2"
+    },
+    {
+      "index": 28,
+      "name": "GBA Sky Garden"
+    },
+    {
+      "index": 29,
+      "name": "N64 Choco Mountain"
+    },
+    {
+      "index": 30,
+      "name": "N64 Moo Moo Farm"
+    },
+    {
+      "index": 31,
+      "name": "N64 Frappe Snowland"
+    },
+    {
+      "index": 32,
+      "name": "N64 Banshee Boardwalk"
+    },
+    {
+      "index": 33,
+      "name": "GCN Luigi Circuit / Yoshi Circuit"
+    },
+    {
+      "index": 34,
+      "name": "GCN Baby Park"
+    },
+    {
+      "index": 35,
+      "name": "GCN Mushroom Bridge"
+    },
+    {
+      "index": 36,
+      "name": "Shroom Ridge"
+    },
+    {
+      "index": 37,
+      "name": "DK Pass"
+    },
+    {
+      "index": 38,
+      "name": "Desert Hills"
+    },
+    {
+      "index": 39,
+      "name": "Tick-Tock Clock"
+    },
+    {
+      "index": 40,
+      "name": "Bowser Castle"
+    },
+    {
+      "index": 41,
+      "name": "Rainbow Road"
+    },
+    {
+      "index": 42,
+      "name": "Mission: Chain Chomp"
+    },
+    {
+      "index": 43,
+      "name": "Battle"
+    },
+    {
+      "index": 44,
+      "name": "Mission: Collect Coins"
+    },
+    {
+      "index": 45,
+      "name": "Mission Boss"
+    },
+    {
+      "index": 46,
+      "name": "Finish Fanfare (1st Place)"
+    },
+    {
+      "index": 47,
+      "name": "Finish Fanfare (2nd Place)"
+    },
+    {
+      "index": 48,
+      "name": "Finish Fanfare (4th Place or Lower)"
+    },
+    {
+      "index": 49,
+      "name": "Finish Fanfare (Mission or Battle Failure)"
+    },
+    {
+      "index": 50,
+      "name": "Finish Fanfare (Mission Success / Versus 1st Place)"
+    },
+    {
+      "index": 51,
+      "name": "Finish Fanfare (Versus 2nd Place)"
+    },
+    {
+      "index": 52,
+      "name": "Mission Finish"
+    },
+    {
+      "index": 53,
+      "name": "Time Trials Finish (2nd Place)"
+    },
+    {
+      "index": 54,
+      "name": "Time Trials Finish (1st Place)"
+    },
+    {
+      "index": 55,
+      "name": "Boss Finish"
+    },
+    {
+      "index": 56,
+      "name": "Grand Prix Results (1st Place)"
+    },
+    {
+      "index": 57,
+      "name": "Grand Prix Results (4th Place or Lower)"
+    },
+    {
+      "index": 58,
+      "name": "Versus Results (1st Place)"
+    },
+    {
+      "index": 59,
+      "name": "Mission / Battle Results"
+    },
+    {
+      "index": 60,
+      "name": "Time Trials Results"
+    },
+    {
+      "index": 61,
+      "name": "Versus / Time Trials / Battle / Mission Failure Results"
+    },
+    {
+      "index": 62,
+      "name": "Final Lap Fanfare"
+    },
+    {
+      "index": 63,
+      "name": "Versus Trophy Results"
+    },
+    {
+      "index": 64,
+      "name": "Versus Trophy Results (2nd Place)"
+    },
+    {
+      "index": 65,
+      "name": "No Trophy (Grand Prix / Versus)"
+    },
+    {
+      "index": 66,
+      "name": "Cup Award Ceremony"
+    },
+    {
+      "index": 67,
+      "name": "Grand Prix Trophy Results"
+    },
+    {
+      "index": 68,
+      "name": "Grand Prix Trophy Results (2nd Place)"
+    },
+    {
+      "index": 69,
+      "name": "Staff Credits (50cc / 100cc)"
+    },
+    {
+      "index": 70,
+      "name": "Staff Credits (150cc / Mirror)"
+    },
+    {
+      "index": 71,
+      "name": "Mission Unlocked 1"
+    },
+    {
+      "index": 72,
+      "name": "Mission Unlocked 2"
+    },
+    {
+      "index": 73,
+      "name": "Star"
+    },
+    {
+      "index": 74,
+      "name": "Figure-8 Circuit / Mario Circuit"
+    },
+    {
+      "index": 75,
+      "name": "Boot: Here We Go!"
+    }
+  ],
+  "streams": []
+}

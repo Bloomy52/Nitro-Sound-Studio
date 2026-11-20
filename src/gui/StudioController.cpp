@@ -7,6 +7,7 @@
 #include "stream_decoder.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -95,6 +96,8 @@ StudioController::StudioController(QSettings *settings, bool nullDevice, QObject
     m_repeat = m_settings->value(QStringLiteral("repeat"), false).toBool();
     m_wavSeconds = std::clamp(m_settings->value(QStringLiteral("wavSeconds"), 120).toInt(), 1, 3600);
     m_loopMarkers = m_settings->value(QStringLiteral("loopMarkers"), true).toBool();
+    m_songNamesChoice = m_settings->value(QStringLiteral("songNames"), m_songNamesChoice).toString();
+    loadSongNames({QStringLiteral(":/song-names")});  // song-names/*.json of the source tree, compiled in
     m_timer.setInterval(33);
     connect(&m_timer, &QTimer::timeout, this, &StudioController::tick);
 }
@@ -153,7 +156,8 @@ std::optional<StudioController::Target> StudioController::target() const
     if (t.kind == QLatin1String("sequence")) {
         const auto *sequence = asset(AssetKind::sequence, t.index);
         if (!sequence) return {};
-        t.name = name(sequence->display_name);
+        t.name = label(*sequence);
+        if (t.name != name(sequence->display_name)) t.original = name(sequence->display_name);
         if (sequence->bank_id) t.bank = *sequence->bank_id;
     } else if (t.kind == QLatin1String("effect") && parts.size() == 3) {
         const auto *archive = asset(AssetKind::sequence_archive, t.index);
@@ -165,7 +169,8 @@ std::optional<StudioController::Target> StudioController::target() const
     } else if (t.kind == QLatin1String("stream")) {
         const auto *stream = asset(AssetKind::stream, t.index);
         if (!stream) return {};
-        t.name = name(stream->display_name);
+        t.name = label(*stream);
+        if (t.name != name(stream->display_name)) t.original = name(stream->display_name);
     } else if (t.kind == QLatin1String("bank")) {
         const auto *bank = asset(AssetKind::bank, t.index);
         if (!bank) return {};
@@ -279,6 +284,7 @@ void StudioController::saveSettings()
     m_settings->setValue(QStringLiteral("repeat"), m_repeat);
     m_settings->setValue(QStringLiteral("wavSeconds"), m_wavSeconds);
     m_settings->setValue(QStringLiteral("loopMarkers"), m_loopMarkers);
+    m_settings->setValue(QStringLiteral("songNames"), m_songNamesChoice);
     m_settings->sync();
 }
 
@@ -321,6 +327,8 @@ bool StudioController::openArchive(const QString &pathOrUrl)
     m_query.clear();
     m_error.clear();
     m_status = tr("Opened %1").arg(QFileInfo(m_path).fileName());
+    chooseSongNames();
+    m_warnings << m_songNameNotes;
     rebuildLibrary();
     select(QString());
     remember(m_path);
@@ -339,46 +347,139 @@ void StudioController::closeArchive()
     m_visible.clear();
     m_selection.clear();
     m_status.clear();
+    m_songNamesActive = m_songNamesSuggested = -1;
     select(QString());
     Q_EMIT libraryChanged();
     Q_EMIT changed();
+}
+
+// ---- song names: display titles for sequences and streams ------------------------------------------------------------
+
+void StudioController::loadSongNames(const QStringList &folders)
+{
+    m_songNameNotes.clear();
+    m_songNameFiles = ds_studio::loadSongNames(folders, m_songNameNotes);
+    if (!m_archive) return;
+    chooseSongNames();
+    rebuildLibrary();
+    refreshDetails();
+    Q_EMIT libraryChanged();
+    Q_EMIT changed();
+}
+
+void StudioController::chooseSongNames()
+{
+    m_songNamesActive = m_songNamesSuggested = -1;
+    if (!m_archive || m_songNamesChoice == QLatin1String("none") || m_songNameFiles.isEmpty()) return;
+    if (m_songNamesChoice != QLatin1String("auto")) {
+        for (qsizetype i = 0; i < m_songNameFiles.size(); ++i) {
+            if (m_songNameFiles[i].game == m_songNamesChoice) m_songNamesActive = static_cast<int>(i);
+        }
+        return;
+    }
+    // The .sdat's hash (only computed when some file lists hashes); else a guess from its file name that is only suggested.
+    const bool wanted = std::any_of(m_songNameFiles.cbegin(), m_songNameFiles.cend(),
+                                    [](const SongNames &n) { return !n.sdatSha256.isEmpty(); });
+    if (wanted) {
+        const auto hash = QCryptographicHash::hash(
+            QByteArrayView(reinterpret_cast<const char *>(m_archive->bytes.data()), static_cast<qsizetype>(m_archive->bytes.size())),
+            QCryptographicHash::Sha256).toHex();
+        if (const auto *found = detectSongNames(m_songNameFiles, QString::fromLatin1(hash))) {
+            m_songNamesActive = static_cast<int>(found - m_songNameFiles.constData());
+            return;
+        }
+    }
+    if (const auto *guess = suggestSongNames(m_songNameFiles, QFileInfo(m_path).fileName())) {
+        m_songNamesSuggested = static_cast<int>(guess - m_songNameFiles.constData());
+    }
+}
+
+QString StudioController::label(const Asset &asset) const
+{
+    const auto own = name(asset.display_name);
+    if (m_songNamesActive < 0 || (asset.kind != AssetKind::sequence && asset.kind != AssetKind::stream)) return own;
+    const auto symbol = asset.source_name ? name(*asset.source_name) : QString();
+    const auto kind = asset.kind == AssetKind::sequence ? NamedKind::sequence : NamedKind::stream;
+    const auto title = songName(m_songNameFiles[m_songNamesActive], kind, asset.index, symbol);
+    return title.isEmpty() ? own : title;
+}
+
+QString StudioController::songNames() const
+{
+    return m_songNamesActive >= 0 ? m_songNameFiles[m_songNamesActive].game : QString();
+}
+
+QString StudioController::songNamesSuggestion() const
+{
+    return m_songNamesSuggested >= 0 ? m_songNameFiles[m_songNamesSuggested].game : QString();
+}
+
+QVariantList StudioController::songNamesOptions() const
+{
+    const auto option = [](const QString &value, const QString &text) {
+        return QVariant(QVariantMap{{QStringLiteral("value"), value}, {QStringLiteral("label"), text}});
+    };
+    QVariantList out{option(QStringLiteral("auto"), tr("Auto")), option(QStringLiteral("none"), tr("None"))};
+    for (const auto &n : m_songNameFiles) out.push_back(option(n.game, n.game));
+    return out;
+}
+
+void StudioController::setSongNames(const QString &choice)
+{
+    if (choice == m_songNamesChoice) return;
+    m_songNamesChoice = choice;
+    if (m_archive) {
+        chooseSongNames();
+        rebuildLibrary();
+        refreshDetails();
+    }
+    saveSettings();
+    Q_EMIT libraryChanged();
+    Q_EMIT changed();
+}
+
+void StudioController::useSuggestedSongNames()
+{
+    if (m_songNamesSuggested >= 0) setSongNames(m_songNameFiles[m_songNamesSuggested].game);
 }
 
 void StudioController::rebuildLibrary()
 {
     m_all.clear();
     const auto add = [this](const QString &tabName, const QString &id, const QString &title, const QString &sub,
-                            std::uint32_t index) {
+                            std::uint32_t index, const QString &own = QString()) {
+        // `original` is the SDAT's own name, only when a song name replaced it
         m_all.append(QVariantMap{{QStringLiteral("tab"), tabName}, {QStringLiteral("id"), id},
                                  {QStringLiteral("title"), title}, {QStringLiteral("subtitle"), sub},
-                                 {QStringLiteral("index"), index}});
+                                 {QStringLiteral("index"), index},
+                                 {QStringLiteral("original"), own == title ? QString() : own}});
     };
     for (const auto &a : m_archive->catalog.assets) {
-        const auto label = name(a.display_name);
+        const auto shown = label(a);
         switch (a.kind) {
         case AssetKind::sequence: {
             const auto *bank = a.bank_id ? asset(AssetKind::bank, *a.bank_id) : nullptr;
-            add(QStringLiteral("sequences"), QStringLiteral("sequence:%1").arg(a.index), label,
-                bank ? name(bank->display_name) : tr("no bank"), a.index);
+            add(QStringLiteral("sequences"), QStringLiteral("sequence:%1").arg(a.index), shown,
+                bank ? name(bank->display_name) : tr("no bank"), a.index, name(a.display_name));
             break;
         }
         case AssetKind::sequence_archive:
             for (const auto &e : a.sequences) {
                 if (!e.event_offset) continue;
                 add(QStringLiteral("effects"), QStringLiteral("effect:%1:%2").arg(a.index).arg(e.name.index),
-                    name(e.name.display_name), QStringLiteral("%1 · #%2").arg(label).arg(e.name.index), a.index);
+                    name(e.name.display_name), QStringLiteral("%1 · #%2").arg(shown).arg(e.name.index), a.index);
             }
             break;
         case AssetKind::stream:
-            add(QStringLiteral("streams"), QStringLiteral("stream:%1").arg(a.index), label,
-                tr("player %1").arg(a.player_id.value_or(0)), a.index);
+            add(QStringLiteral("streams"), QStringLiteral("stream:%1").arg(a.index), shown,
+                tr("player %1").arg(a.player_id.value_or(0)), a.index, name(a.display_name));
             break;
         case AssetKind::bank: {
             QStringList waves;
             for (const auto &id : a.wave_archive_ids) {
                 if (id) waves << QStringLiteral("SWAR #%1").arg(*id);
             }
-            add(QStringLiteral("banks"), QStringLiteral("bank:%1").arg(a.index), label,
+            add(QStringLiteral("banks"), QStringLiteral("bank:%1").arg(a.index), shown,
                 waves.isEmpty() ? tr("no waves") : waves.join(QStringLiteral(", ")), a.index);
             break;
         }
@@ -398,6 +499,7 @@ void StudioController::applyFilter()
         if (e[QStringLiteral("tab")].toString() != m_tab) continue;
         if (!needle.isEmpty()
             && !e[QStringLiteral("title")].toString().contains(needle, Qt::CaseInsensitive)
+            && !e[QStringLiteral("original")].toString().contains(needle, Qt::CaseInsensitive)
             && !e[QStringLiteral("subtitle")].toString().contains(needle, Qt::CaseInsensitive)) continue;
         m_visible.append(e);
     }
@@ -460,6 +562,7 @@ void StudioController::refreshDetails()
     if (t) {
         if (t->kind == QLatin1String("sequence")) {
             const auto *a = asset(AssetKind::sequence, t->index);
+            if (!t->original.isEmpty()) m_details << fact(tr("Original name"), t->original);
             m_details << fact(tr("File size"), size(a->file.length));
             const auto *bank = a->bank_id ? asset(AssetKind::bank, *a->bank_id) : nullptr;
             m_details << fact(tr("Bank"), bank ? name(bank->display_name) : tr("missing"));
@@ -485,6 +588,7 @@ void StudioController::refreshDetails()
                       << fact(tr("Player priority"), QString::number(e.player_priority));
         } else if (t->kind == QLatin1String("stream")) {
             const auto *a = asset(AssetKind::stream, t->index);
+            if (!t->original.isEmpty()) m_details << fact(tr("Original name"), t->original);
             m_details << fact(tr("File size"), size(a->file.length))
                       << fact(tr("Stream player"), QString::number(a->player_id.value_or(0)));
         } else {
