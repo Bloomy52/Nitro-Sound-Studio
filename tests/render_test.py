@@ -49,11 +49,13 @@ class RenderTest(unittest.TestCase):
         return path, result
 
     def test_deterministic_instruments_and_timing(self):
+        # Even the fastest release takes two 5.2 ms driver updates to fall silent, so each render ends
+        # one update after its last note.
         cases = [
-            ("sample", bytes([60, 127, 48, 0xFF]), 4000),
-            ("square", bytes([0x81, 1, 0xE1, 60, 0, 0xD4, 3, 60, 127, 12, 0xFC, 0xFF]), 6000),
+            ("sample", bytes([60, 127, 48, 0xFF]), 4042),
+            ("square", bytes([0x81, 1, 0xE1, 60, 0, 0xD4, 3, 60, 127, 12, 0xFC, 0xFF]), 6043),
             ("noise", bytes([0xFE, 3, 0, 0x93, 1, 11, 0, 0, 0x80, 48, 0xFF,
-                             0x81, 2, 60, 127, 48, 0xFF]), 4000),
+                             0x81, 2, 60, 127, 48, 0xFF]), 4042),
         ]
         for name, commands, expected_frames in cases:
             with self.subTest(name=name):
@@ -176,6 +178,28 @@ class RenderTest(unittest.TestCase):
                                  "--rate", "8000", "--max-seconds", "2"], capture_output=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
         return path.read_bytes()
+
+    def test_levels_are_squared_like_the_driver(self):
+        def middle(commands, name):
+            frames = self.render_frames(commands, name)
+            return struct.unpack_from("<h", frames, 44 + 4 * 2000)[0]
+        full = middle(bytes([60, 127, 48, 0xFF]), "full.wav")
+        # Half velocity, or half track volume, is a quarter of the amplitude (-12 dB).
+        for name, commands in (("velocity", bytes([60, 64, 48, 0xFF])),
+                               ("volume", bytes([0xC1, 64, 60, 127, 48, 0xFF]))):
+            with self.subTest(name=name):
+                self.assertAlmostEqual(middle(commands, name + ".wav") / full, 0.25, delta=0.01)
+
+    def test_release_fades_in_decibels(self):
+        # Release 100 loses 295/128 cB per 5.2 ms update: -11 dB after 0.25 s and silent after 1.6 s.
+        frames = self.render_frames(bytes([0xD3, 100, 60, 127, 12, 0xFF]), "release.wav")
+        def peak(start, count=40):
+            return max(abs(v) for v in struct.unpack_from("<{}h".format(2 * count), frames, 44 + 4 * start))
+        note_off = 1000
+        held = peak(note_off - 100)
+        self.assertAlmostEqual(peak(note_off + 2000) / held, 10 ** (-11.1 / 20), delta=0.02)
+        self.assertGreater(peak(note_off + 8000), 0)
+        self.assertLess((len(frames) - 44) // 4, note_off + 13200)
 
     def test_prefixes_supply_the_final_parameter(self):
         note = bytes([60, 127, 12, 0xFF])
