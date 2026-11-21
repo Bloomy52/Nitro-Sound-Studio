@@ -58,7 +58,10 @@ Item {
             // the controller publishes the position at 30 Hz: between updates, carry it forward by the clock
             const raw = roll.controller.rollPosition, t = Date.now()
             if (raw !== last) { last = raw; stamp = t }
-            roll.shown = !roll.controller.paused ? raw + Math.min(t - stamp, 50) / 1000 : raw
+            let p = !roll.controller.paused ? raw + Math.min(t - stamp, 50) / 1000 : raw
+            // fold it into the loop the way the controller folds rollPosition
+            if (roll.hasLoop && p > roll.loopEnd) p = roll.loopStart + (p - roll.loopStart) % (roll.loopEnd - roll.loopStart)
+            roll.shown = p
         }
     }
 
