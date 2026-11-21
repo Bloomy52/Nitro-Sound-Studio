@@ -34,7 +34,8 @@ endif()
 qt_add_qml_module(ds-studio-gui
     URI DSStudio
     VERSION 1.0
-    QML_FILES Studio.qml PianoRoll.qml Waveform.qml)
+    QML_FILES Studio.qml PianoRoll.qml Waveform.qml
+    SOURCES PianoRollView.h PianoRollView.cpp)
 target_link_libraries(ds-studio-gui PRIVATE ds_studio_gui Qt6::Gui Qt6::Qml Qt6::Quick)
 if(DS_STUDIO_SANITIZERS)
     target_link_options(ds-studio-gui PRIVATE -fsanitize=address,undefined)
@@ -49,9 +50,13 @@ if(BUILD_TESTING)
     # The controller on miniaudio's null device, against the synthetic archive from tests/gui_fixture.py.
     qt_add_executable(test_studio ${PROJECT_SOURCE_DIR}/tests/test_studio.cpp)
     target_link_libraries(test_studio PRIVATE ds_studio_gui Qt6::Test Qt6::Quick Qt6::Qml)
-    target_compile_definitions(test_studio PRIVATE
-        DS_STUDIO_QML="${CMAKE_CURRENT_SOURCE_DIR}/Studio.qml"
-        DS_STUDIO_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    # The window's QML module built into the test too, PianoRollView with it, so the test loads what the app loads.
+    qt_add_qml_module(test_studio
+        URI DSStudio
+        VERSION 1.0
+        OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/test_qml/DSStudio"
+        QML_FILES Studio.qml PianoRoll.qml Waveform.qml
+        SOURCES PianoRollView.h PianoRollView.cpp)
     if(DS_STUDIO_SANITIZERS)
         target_link_options(test_studio PRIVATE -fsanitize=address,undefined)
     endif()
