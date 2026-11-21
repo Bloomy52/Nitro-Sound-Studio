@@ -40,6 +40,50 @@ target_link_libraries(ds-studio-gui PRIVATE ds_studio_gui Qt6::Gui Qt6::Qml Qt6:
 if(DS_STUDIO_SANITIZERS)
     target_link_options(ds-studio-gui PRIVATE -fsanitize=address,undefined)
 endif()
+# Windows: `cmake --build --preset windows-package` (or `cmake --install build/windows --config Release`)
+# puts the whole package in out/, laid out so the folder people open is tidy:
+#   out/DS Studio.exe   a small launcher, the one program to find
+#   out/runtime/        the window, its Qt libraries, plugins and QML modules
+#   out/cli/            ds-studio.exe, the command-line tools
+if(WIN32)
+    add_executable(ds-launcher WIN32 launcher.cpp DSStudio.rc)
+    # The launcher is plain Win32: link the C runtime statically so it starts without the Visual C++ Redistributable.
+    set_target_properties(ds-launcher PROPERTIES OUTPUT_NAME "DS Studio Launcher"
+        MSVC_RUNTIME_LIBRARY "MultiThreaded")
+    set(DS_STUDIO_RUNTIME_DIR runtime)
+    install(TARGETS ds-studio-gui RUNTIME DESTINATION ${DS_STUDIO_RUNTIME_DIR})
+    install(PROGRAMS $<TARGET_FILE:ds-launcher> DESTINATION . RENAME "DS Studio.exe")
+    install(TARGETS ds-studio RUNTIME DESTINATION cli)
+    install(FILES "${PROJECT_SOURCE_DIR}/README.md" DESTINATION .)
+    # The window and the CLI use the dynamic MSVC runtime (Qt requires it): put its DLLs beside each, so the
+    # package runs without the Visual C++ Redistributable installed.
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+    include(InstallRequiredSystemLibraries)
+    install(FILES ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} DESTINATION ${DS_STUDIO_RUNTIME_DIR})
+    install(FILES ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} DESTINATION cli)
+    qt_generate_deploy_qml_app_script(TARGET ds-studio-gui OUTPUT_SCRIPT DS_STUDIO_DEPLOY_SCRIPT
+        NO_UNSUPPORTED_PLATFORM_ERROR NO_TRANSLATIONS)
+    # Qt's deploy script defaults to <prefix>/bin, plugins and qml; deploy into runtime/ beside the exe instead.
+    install(CODE "
+        set(QT_DEPLOY_BIN_DIR \"${DS_STUDIO_RUNTIME_DIR}\")
+        set(QT_DEPLOY_LIB_DIR \"${DS_STUDIO_RUNTIME_DIR}\")
+        set(QT_DEPLOY_PLUGINS_DIR \"${DS_STUDIO_RUNTIME_DIR}/plugins\")
+        set(QT_DEPLOY_QML_DIR \"${DS_STUDIO_RUNTIME_DIR}/qml\")")
+    install(SCRIPT "${DS_STUDIO_DEPLOY_SCRIPT}")
+    install(CODE "
+        set(PKG_ROOT \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${DS_STUDIO_RUNTIME_DIR}\")
+        set(CMAKE_CXX_COMPILER \"${CMAKE_CXX_COMPILER}\")
+        include(\"${CMAKE_CURRENT_SOURCE_DIR}/package_win.cmake\")")
+    add_custom_target(package-gui
+        # Clear only what the package owns: the prefix may be a folder with other things in it.
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${CMAKE_INSTALL_PREFIX}/${DS_STUDIO_RUNTIME_DIR}" "${CMAKE_INSTALL_PREFIX}/cli"
+                "${CMAKE_INSTALL_PREFIX}/DS Studio.exe" "${CMAKE_INSTALL_PREFIX}/README.md"
+        COMMAND ${CMAKE_COMMAND} --install "${CMAKE_BINARY_DIR}" --config $<CONFIG>
+        DEPENDS ds-studio-gui ds-launcher ds-studio
+        COMMENT "Packaging DS Studio into ${CMAKE_INSTALL_PREFIX}"
+        VERBATIM)
+endif()
+
 # Qt's generated QML cache loader is not -Wpedantic clean; everything else keeps its warnings.
 if(NOT MSVC)
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/.rcc/qmlcache/ds-studio-gui_qmlcache_loader.cpp"

@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 project(DS_Studio LANGUAGES CXX)
 
+# On Windows `cmake --install` (and the package-gui target) fills <source>/out instead of Program Files.
+if(WIN32 AND (CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT OR CMAKE_INSTALL_PREFIX MATCHES "[Pp]rogram [Ff]iles"))
+  set(CMAKE_INSTALL_PREFIX "${CMAKE_SOURCE_DIR}/out" CACHE PATH "Install prefix" FORCE)
+endif()
+
 option(DS_STUDIO_SANITIZERS "Enable address and undefined behavior sanitizers" OFF)
 
 function(ds_studio_configure target)
