@@ -326,16 +326,17 @@ ApplicationWindow {
                         anchors.fill: parent; anchors.leftMargin: 16; anchors.rightMargin: 16; spacing: 12
                         Rectangle {
                             id: playButton
-                            width: 48; height: 48; radius: 24
+                            width: 36; height: 36; radius: 18
                             enabled: studio.canPlay
-                            color: !enabled ? theme.raised : theme.accent
+                            color: !enabled ? theme.raised : playArea.containsMouse ? theme.hover : theme.raised
+                            border.color: enabled ? theme.accent : theme.line
                             opacity: enabled ? 1 : 0.5
                             Text {
-                                anchors.centerIn: parent; color: theme.accentInk; font.pixelSize: 20
+                                anchors.centerIn: parent; color: theme.accent; font.pixelSize: 14
                                 text: studio.active && !studio.paused ? "❚❚" : "▶"
                                 anchors.horizontalCenterOffset: studio.active && !studio.paused ? 0 : 2
                             }
-                            MouseArea { anchors.fill: parent; enabled: parent.enabled; onClicked: studio.play(); cursorShape: Qt.PointingHandCursor }
+                            MouseArea { id: playArea; anchors.fill: parent; hoverEnabled: true; enabled: parent.enabled; onClicked: studio.play(); cursorShape: Qt.PointingHandCursor }
                             Accessible.name: studio.active && !studio.paused ? qsTr("Pause") : qsTr("Play")
                             Accessible.role: Accessible.Button
                         }
