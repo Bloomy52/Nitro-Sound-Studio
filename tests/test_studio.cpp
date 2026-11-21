@@ -563,7 +563,7 @@ private Q_SLOTS:
             for (const auto &e : list) warnings << e.toString();
         });
         engine.rootContext()->setContextProperty("studio", &r.studio);
-        engine.load(QUrl::fromLocalFile(QStringLiteral(DS_STUDIO_QML)));
+        engine.loadFromModule("DSStudio", "Studio");
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(window);
