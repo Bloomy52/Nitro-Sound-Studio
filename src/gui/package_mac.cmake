@@ -8,6 +8,39 @@ if(NOT result STREQUAL "0")
     message(FATAL_ERROR "macdeployqt failed on ${PKG_APP} (${result})")
 endif()
 
+# macdeployqt follows Qt's `depends` lines and ships every Controls style, the QML dialogs, shapes, particles and so
+# on. Drop what the window never loads (the audit below fails the install if that went too far).
+set(qml "${PKG_APP}/Contents/Resources/qml")
+foreach(s Fusion Imagine Material Universal FluentWinUI3 Native iOS macOS designer)
+    file(REMOVE_RECURSE "${qml}/QtQuick/Controls/${s}")
+endforeach()
+foreach(m QtQuick/Dialogs QtQuick/Effects QtQuick/Shapes QtQuick/NativeStyle QtQuick/Particles QtQuick/Timeline
+          QtQuick/VectorImage QtQuick/tooling QtQuick/LocalStorage QtQml/XmlListModel QtQml/DesignSupport Qt/labs)
+    file(REMOVE_RECURSE "${qml}/${m}")
+endforeach()
+# The window does no networking and its one image is a PNG that QtGui reads itself.
+file(REMOVE_RECURSE "${PKG_APP}/Contents/PlugIns/tls" "${PKG_APP}/Contents/PlugIns/networkinformation"
+     "${PKG_APP}/Contents/PlugIns/imageformats" "${PKG_APP}/Contents/PlugIns/iconengines"
+     "${PKG_APP}/Contents/PlugIns/sqldrivers")
+set(re "(quickcontrols2(fusion|imagine|material|universal|fluentwinui3|ios|macos|native)|quickdialogs|quickeffects|effectsplugin|qmlshapes|quickshapes|nativestyle|quickparticles|particlesplugin|quickvectorimage|vectorimagehelpers|labsstylekit|folderlistmodel|quicktooling|qmlxmllistmodel|qmllocalstorage|qmldesignsupport|quicktimeline|qt6sql|qtsql|qtsvg|qtnetwork)")
+file(GLOB_RECURSE bins LIST_DIRECTORIES false "${PKG_APP}/Contents/Frameworks/*" "${PKG_APP}/Contents/PlugIns/*")
+foreach(b ${bins})
+    get_filename_component(n "${b}" NAME)
+    string(TOLOWER "${n}" lower)
+    if(lower MATCHES "${re}")
+        file(REMOVE "${b}")
+    endif()
+endforeach()
+# What is left of those frameworks is empty folders and dangling symlinks.
+file(GLOB fw LIST_DIRECTORIES true "${PKG_APP}/Contents/Frameworks/*.framework")
+foreach(f ${fw})
+    get_filename_component(n "${f}" NAME_WE)
+    string(TOLOWER "${n}" lower)
+    if(lower MATCHES "${re}")
+        file(REMOVE_RECURSE "${f}")
+    endif()
+endforeach()
+
 # The bundle must not point at Qt (or anything else) outside itself: audit it, then re-sign it ad hoc, since
 # rewriting the load paths invalidated the signatures and Apple silicon refuses to run unsigned code.
 file(GLOB_RECURSE bins LIST_DIRECTORIES false "${PKG_APP}/Contents/*")
@@ -33,6 +66,12 @@ foreach(b ${bins})
         string(STRIP "${d}" d)
         if(d STREQUAL own_id)
             continue()
+        endif()
+        if(d MATCHES "^@rpath/" AND NOT EXISTS "${PKG_APP}/Contents/Frameworks/${d}")
+            string(REPLACE "@rpath/" "" rel "${d}")
+            if(NOT EXISTS "${PKG_APP}/Contents/Frameworks/${rel}")
+                message(FATAL_ERROR "${b} needs ${d}, which is not in the bundle")
+            endif()
         endif()
         if(NOT d MATCHES "^(@rpath/|@executable_path/|@loader_path/|/usr/lib/|/System/Library/)")
             message(FATAL_ERROR "${b} links ${d}, which is outside the bundle")
