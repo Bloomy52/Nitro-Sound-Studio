@@ -25,7 +25,7 @@ This is a **new, independent project**. It must not modify, depend on, or destab
 
 - **Language:** C++17 for the application and the integration layer; C17 for standalone components only where it materially helps. Existing proven C++ code should not be rewritten in C merely for stylistic uniformity.
 - **GUI:** Qt 6 / Qt Quick (QML), dark theme.
-- **Build:** CMake, with portable macOS/Windows support as the initial packaging targets.
+- **Build:** CMake, with portable macOS/Windows support as the initial packaging targets. On macOS, `cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DDS_STUDIO_GUI=ON && cmake --build build/release --target package-gui` fills `out/` with a self-contained, ad-hoc-signed `DS Studio.app` (Qt bundled inside) and `cli/ds-studio`.
 - **Testing:** Native C/C++ tests, golden-output comparisons, and Python utilities if helpful.
 - **Third-party candidates:** VGMTrans, SSEQPlayer, CyberBotX NCSF, DualRip, loveemu's sseq2mid, and vgmstream. **None is selected as an implementation dependency yet.**
 

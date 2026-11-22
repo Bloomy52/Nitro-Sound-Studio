@@ -84,6 +84,31 @@ if(WIN32)
         VERBATIM)
 endif()
 
+# macOS: `cmake --build build/release --target package-gui` (or `cmake --install build/release`) puts the package in out/:
+#   out/DS Studio.app   the window, with Qt's frameworks, plugins and QML modules inside the bundle
+#   out/cli/ds-studio   the command-line tools
+if(APPLE)
+    install(TARGETS ds-studio-gui BUNDLE DESTINATION .)
+    install(TARGETS ds-studio RUNTIME DESTINATION cli)
+    install(FILES "${PROJECT_SOURCE_DIR}/README.md" DESTINATION .)
+    # Qt's own deploy script hands macdeployqt relative plugin paths that it cannot resolve, and macdeployqt -qmldir
+    # would scan every QML file: scan one that imports only what Studio.qml does, and call the tool directly.
+    get_target_property(DS_STUDIO_MACDEPLOYQT Qt6::macdeployqt IMPORTED_LOCATION)
+    install(CODE "
+        set(MACDEPLOYQT \"${DS_STUDIO_MACDEPLOYQT}\")
+        set(QML_SCAN_DIR \"${CMAKE_CURRENT_BINARY_DIR}/qml_imports\")
+        set(PKG_APP \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/DS Studio.app\")
+        include(\"${CMAKE_CURRENT_SOURCE_DIR}/package_mac.cmake\")")
+    add_custom_target(package-gui
+        # Clear only what the package owns: the prefix may be a folder with other things in it.
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${CMAKE_INSTALL_PREFIX}/DS Studio.app" "${CMAKE_INSTALL_PREFIX}/cli"
+                "${CMAKE_INSTALL_PREFIX}/README.md"
+        COMMAND ${CMAKE_COMMAND} --install "${CMAKE_BINARY_DIR}"
+        DEPENDS ds-studio-gui ds-studio
+        COMMENT "Packaging DS Studio into ${CMAKE_INSTALL_PREFIX}"
+        VERBATIM)
+endif()
+
 # Qt's generated QML cache loader is not -Wpedantic clean; everything else keeps its warnings.
 if(NOT MSVC)
     set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/.rcc/qmlcache/ds-studio-gui_qmlcache_loader.cpp"
