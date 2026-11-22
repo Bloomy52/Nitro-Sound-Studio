@@ -101,9 +101,9 @@ if(APPLE)
         include(\"${CMAKE_CURRENT_SOURCE_DIR}/package_mac.cmake\")")
     add_custom_target(package-gui
         # Clear only what the package owns: the prefix may be a folder with other things in it.
-        COMMAND ${CMAKE_COMMAND} -E rm -rf "${CMAKE_INSTALL_PREFIX}/DS Studio.app" "${CMAKE_INSTALL_PREFIX}/cli"
-                "${CMAKE_INSTALL_PREFIX}/README.md"
-        COMMAND ${CMAKE_COMMAND} --install "${CMAKE_BINARY_DIR}"
+        # (clean_mac.cmake honours DESTDIR, as the install below does.)
+        COMMAND ${CMAKE_COMMAND} "-DPKG_PREFIX=${CMAKE_INSTALL_PREFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/clean_mac.cmake"
+        COMMAND ${CMAKE_COMMAND} --install "${CMAKE_BINARY_DIR}" --config $<CONFIG>
         DEPENDS ds-studio-gui ds-studio
         COMMENT "Packaging DS Studio into ${CMAKE_INSTALL_PREFIX}"
         VERBATIM)
