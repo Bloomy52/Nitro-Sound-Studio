@@ -83,7 +83,8 @@ struct StudioController::Analysis {
     QString state = QStringLiteral("none");
     QString error;
     QByteArray notes, waveform;
-    int count = 0, parts = 0, keyLow = 0, keyHigh = 0, channels = 0;
+    bool hasDrums = false;
+    int count = 0, parts = 0, keyLow = 0, keyHigh = 0, allKeyLow = 0, allKeyHigh = 0, channels = 0;
     double seconds = 0, loopStart = -1, loopEnd = -1;
     QVariantList facts;
 };
@@ -94,6 +95,7 @@ StudioController::StudioController(QSettings *settings, bool nullDevice, QObject
     m_recent = m_settings->value(QStringLiteral("recent")).toStringList();
     m_volume = std::clamp(m_settings->value(QStringLiteral("volume"), 80).toInt(), 0, 100);
     m_repeat = m_settings->value(QStringLiteral("repeat"), false).toBool();
+    m_drumsOnPiano = m_settings->value(QStringLiteral("drumsOnPiano"), true).toBool();
     m_wavSeconds = std::clamp(m_settings->value(QStringLiteral("wavSeconds"), 120).toInt(), 1, 3600);
     m_loopMarkers = m_settings->value(QStringLiteral("loopMarkers"), true).toBool();
     m_songNamesChoice = m_settings->value(QStringLiteral("songNames"), m_songNamesChoice).toString();
@@ -282,6 +284,7 @@ void StudioController::saveSettings()
     m_settings->setValue(QStringLiteral("recent"), m_recent);
     m_settings->setValue(QStringLiteral("volume"), m_volume);
     m_settings->setValue(QStringLiteral("repeat"), m_repeat);
+    m_settings->setValue(QStringLiteral("drumsOnPiano"), m_drumsOnPiano);
     m_settings->setValue(QStringLiteral("wavSeconds"), m_wavSeconds);
     m_settings->setValue(QStringLiteral("loopMarkers"), m_loopMarkers);
     m_settings->setValue(QStringLiteral("songNames"), m_songNamesChoice);
@@ -664,6 +667,7 @@ void StudioController::startAnalysis()
                 std::vector<float> packed;
                 packed.reserve(roll.notes.size() * 6);
                 for (const auto &n : roll.notes) {
+                    result->hasDrums |= n.drum;
                     packed.insert(packed.end(), {float(n.start), float(n.end), float(n.key), float(n.part),
                                                  float(n.velocity), n.drum ? 1.0f : 0.0f});
                 }
@@ -676,6 +680,8 @@ void StudioController::startAnalysis()
                 result->parts = static_cast<int>(roll.parts);
                 result->keyLow = static_cast<int>(roll.key_low);
                 result->keyHigh = static_cast<int>(roll.key_high);
+                result->allKeyLow = static_cast<int>(roll.all_key_low);
+                result->allKeyHigh = static_cast<int>(roll.all_key_high);
                 result->state = roll.notes.empty() ? QStringLiteral("empty") : QStringLiteral("ready");
                 int tracks = 0;
                 for (unsigned p = roll.parts; p; p >>= 1) tracks += p & 1;
@@ -717,6 +723,9 @@ void StudioController::analysisDone(const QString &key, std::shared_ptr<Analysis
     m_rollParts = r->parts;
     m_rollKeyLow = r->keyLow;
     m_rollKeyHigh = r->keyHigh;
+    m_rollAllKeyLow = r->allKeyLow;
+    m_rollHasDrums = r->hasDrums;
+    m_rollAllKeyHigh = r->allKeyHigh;
     m_facts = r->facts;
     if (!r->error.isEmpty()) m_status = tr("Could not read %1: %2").arg(title(), r->error);
     refreshDetails();
@@ -810,6 +819,13 @@ void StudioController::setVolume(int percent)
 {
     m_volume = std::clamp(percent, 0, 100);
     if (m_playback) m_playback->set_volume(m_volume);
+    saveSettings();
+    Q_EMIT changed();
+}
+
+void StudioController::setDrumsOnPiano(bool on)
+{
+    m_drumsOnPiano = on;
     saveSettings();
     Q_EMIT changed();
 }

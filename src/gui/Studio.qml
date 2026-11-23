@@ -289,6 +289,16 @@ ApplicationWindow {
                                 MouseArea { anchors.fill: parent; onClicked: roll.hiddenParts = roll.hiddenParts ^ (1 << index) }
                             }
                         }
+                        Rectangle {
+                            visible: studio.rollHasDrums
+                            height: 24; width: drumToggleText.width + 20; radius: 12
+                            color: theme.raised; border.color: theme.line
+                            Text {
+                                id: drumToggleText; anchors.centerIn: parent; color: theme.text; font.pixelSize: 11; font.weight: Font.DemiBold
+                                text: studio.drumsOnPiano ? qsTr("Drums: on piano") : qsTr("Drums: own box")
+                            }
+                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: studio.setDrumsOnPiano(!studio.drumsOnPiano) }
+                        }
                         Label { text: qsTr("Click a track to hide it from the roll"); color: theme.muted; font.pixelSize: 11; height: 24; verticalAlignment: Text.AlignVCenter }
                     }
 

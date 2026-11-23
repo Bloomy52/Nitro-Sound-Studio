@@ -207,7 +207,7 @@ void PianoRollView::updatePolish()
         int lo = m_keyLow, hi = m_keyHigh;
         while (lo > 0 && isBlack(lo)) --lo;
         while (hi < 127 && isBlack(hi)) ++hi;
-        const double drumW = m_hasDrums ? std::max(44.0, W * 0.07) : 0;
+        const double drumW = drumBox() ? std::max(44.0, W * 0.07) : 0;
         const double keysW = W - drumW;
         const int firstWhite = whitesBelow(lo);
         const int whites = whitesBelow(hi) - firstWhite + 1;
@@ -237,7 +237,7 @@ void PianoRollView::updatePolish()
                 const double y = std::round(yOf(s)) + 0.5;
                 brush.rect(0, y, keysW, y + 1, rgba(255, 255, 255, 0.06));
             }
-            if (m_hasDrums) {
+            if (drumBox()) {
                 brush.rect(keysW, 0, W, keyTop, rgba(255, 255, 255, 0.035));
                 brush.rect(keysW, 0, keysW + 1, H, rgba(255, 255, 255, 0.12));
             }
@@ -260,7 +260,7 @@ void PianoRollView::updatePolish()
                 const double e = f[i * 6 + 1];
                 const int key = static_cast<int>(f[i * 6 + 2]), part = static_cast<int>(f[i * 6 + 3]);
                 const double vel = f[i * 6 + 4];
-                const bool drum = f[i * 6 + 5] > 0;
+                const bool drum = f[i * 6 + 5] > 0 && !m_drumsOnPiano;  // otherwise it is a key like any other
                 if (part < 31 && ((m_hidden >> part) & 1)) continue;
                 const double yb = yOf(s), yt = yOf(e);
                 if (yb < 0 || yt > keyTop) continue;
@@ -309,7 +309,7 @@ void PianoRollView::updatePolish()
                                   : Paint(QColor(0x23, 0x27, 0x2e), QColor(0x0a, 0x0b, 0x0e), keyTop, bottom, true));
             }
             brush.rect(0, keyTop - 1, keysW, keyTop + 1, m_accent);  // the line the notes land on
-            if (m_hasDrums) brush.rect(keysW + 1, keyTop, W, H - 1, drumLit ? m_accent : QColor(0x1a, 0x1e, 0x26));
+            if (drumBox()) brush.rect(keysW + 1, keyTop, W, H - 1, drumLit ? m_accent : QColor(0x1a, 0x1e, 0x26));
         }
 
         if (m_keyTop != keyTop || m_keysW != keysW || m_pps != pps || m_labels != labels) {

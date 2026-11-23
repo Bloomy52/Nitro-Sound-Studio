@@ -120,6 +120,13 @@ private Q_SLOTS:
         int drums = 0;
         for (int i = 0; i < 7; ++i) drums += f[i * 6 + 5] > 0;
         QCOMPARE(drums, 4);
+        // percussion can sit on the piano (the default) or in its own box; the key range follows
+        QVERIFY(r.studio.rollHasDrums());
+        QVERIFY(r.studio.drumsOnPiano());
+        QVERIFY(r.studio.rollAllKeyLow() <= r.studio.rollKeyLow());
+        QVERIFY(r.studio.rollAllKeyHigh() >= r.studio.rollKeyHigh());
+        r.studio.setDrumsOnPiano(false);
+        QVERIFY(!r.studio.drumsOnPiano());
     }
 
     void aLoopingSequenceAndAnEffectGetRolls()

@@ -6,6 +6,18 @@ if((WIN32 OR APPLE) AND CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
   set(CMAKE_INSTALL_PREFIX "${CMAKE_SOURCE_DIR}/out" CACHE PATH "Install prefix" FORCE)
 endif()
 
+# Compiler cache: a rebuild after a branch switch, a clean or a fresh clone recompiles only what actually changed.
+# Used automatically when ccache is installed (not with MSVC); pass -DDS_STUDIO_CCACHE=OFF to opt out.
+option(DS_STUDIO_CCACHE "Use ccache when it is installed" ON)
+if(DS_STUDIO_CCACHE AND NOT MSVC AND NOT CMAKE_CXX_COMPILER_LAUNCHER)
+  find_program(DS_STUDIO_CCACHE_PROGRAM ccache)
+  if(DS_STUDIO_CCACHE_PROGRAM)
+    set(CMAKE_C_COMPILER_LAUNCHER "${DS_STUDIO_CCACHE_PROGRAM}")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "${DS_STUDIO_CCACHE_PROGRAM}")
+    message(STATUS "Compiler cache: ${DS_STUDIO_CCACHE_PROGRAM}")
+  endif()
+endif()
+
 option(DS_STUDIO_SANITIZERS "Enable address and undefined behavior sanitizers" OFF)
 
 function(ds_studio_configure target)

@@ -22,7 +22,9 @@ struct PianoRoll {
     double loop_end = -1;
     unsigned parts = 0;           // bit k: track k plays notes
     unsigned key_low = 0;
-    unsigned key_high = 0;
+    unsigned key_high = 0;        // the pitched notes only: percussion keys are drum numbers, not pitches
+    unsigned all_key_low = 0;     // every note, percussion included
+    unsigned all_key_high = 0;
     PlaybackState state = PlaybackState::finished;
     bool limited = false;         // stopped at the tick limit
 };
