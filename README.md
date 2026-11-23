@@ -25,13 +25,57 @@ This is a **new, independent project**. It must not modify, depend on, or destab
 
 - **Language:** C++17 for the application and the integration layer; C17 for standalone components only where it materially helps. Existing proven C++ code should not be rewritten in C merely for stylistic uniformity.
 - **GUI:** Qt 6 / Qt Quick (QML), dark theme.
-- **Build:** CMake, with portable macOS/Windows support as the initial packaging targets. On macOS, `cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DDS_STUDIO_GUI=ON && cmake --build build/release --target package-gui` fills `out/` with a self-contained, ad-hoc-signed `DS Studio.app` (Qt bundled inside) and `cli/ds-studio`.
+- **Build:** CMake, with portable macOS/Windows support as the initial packaging targets. See [Building](#building).
 - **Testing:** Native C/C++ tests, golden-output comparisons, and Python utilities if helpful.
 - **Third-party candidates:** VGMTrans, SSEQPlayer, CyberBotX NCSF, DualRip, loveemu's sseq2mid, and vgmstream. **None is selected as an implementation dependency yet.**
 
 ## Building
 
-### Requirements
+Requirements: CMake 3.20+, a C++17 compiler, Python 3 (used by the tests), and Qt 6.5+ for the GUI. Without Qt, configure with `-DDS_STUDIO_GUI=OFF` to build only the CLI.
+
+### Windows (MSVC)
+
+The `windows` preset in `CMakePresets.json` uses the Visual Studio 18 2026 generator (x64) and expects Qt at `C:/Qt/6.12.0/msvc2022_64`. If your Visual Studio or Qt differs, edit `generator` / `CMAKE_PREFIX_PATH` in the preset, or pass `-DCMAKE_PREFIX_PATH=<your Qt>` on the configure line.
+
+```powershell
+cmake --preset windows                      # configure into build/windows
+cmake --build --preset windows              # compile (Release)
+ctest --preset windows                      # optional: run the tests
+cmake --build --preset windows-package      # package into out/
+```
+
+Day to day, `cmake --build --preset windows-package` on its own is enough: it builds everything it packages, so the separate build step is redundant. Run the configure step only on a fresh checkout or after changing a `CMakeLists.txt` or the preset, and the plain build step only when you also want the test executables (for `ctest`).
+
+The package step runs `cmake --install` (clearing only what it owns in `out/` first), so the result is a self-contained folder that runs without Qt or the Visual C++ Redistributable installed:
+
+```
+out/DS Studio.exe   small launcher: the one program to open
+out/runtime/        the window, its Qt DLLs, plugins and QML modules
+out/cli/            ds-studio.exe, the command-line tools
+```
+
+Run `out/DS Studio.exe`, not anything inside `runtime/`. The package is pruned of Qt modules the window never loads, and the install fails if a remaining binary is missing a Qt DLL it needs (this check uses `dumpbin`, which is available from a Developer PowerShell).
+
+For a plain developer build without packaging, use `cmake --build --preset windows` and run `build/windows/src/gui/Release/DS Studio.exe`; it needs Qt's `bin` folder on `PATH`.
+
+### macOS
+
+```sh
+cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DDS_STUDIO_GUI=ON
+cmake --build build/release --target package-gui
+```
+
+This fills `out/` with an ad-hoc-signed `DS Studio.app` (Qt bundled inside) and `cli/ds-studio`.
+
+### Linux / other
+
+The core and CLI build with the generic presets: `cmake --preset release && cmake --build --preset release`. Packaging (`package-gui`) exists only for Windows and macOS.
+
+`out/` and `build/` are git-ignored.
+
+### Day-to-day builds (macOS and Linux)
+
+#### Requirements
 
 | Tool | Needed for | Notes |
 | --- | --- | --- |
@@ -44,7 +88,7 @@ This is a **new, independent project**. It must not modify, depend on, or destab
 
 On macOS: `brew install cmake qt ccache ninja`.
 
-### Quick start
+#### Quick start
 
 ```sh
 scripts/build.sh            # Debug build into build/dev
@@ -57,7 +101,7 @@ scripts/build.sh clean      # delete the build folder (add `release` for the rel
 
 The script configures on first use, builds on every CPU core, and prints the ccache hit rate when it finishes.
 
-### Building without the script
+#### Building without the script
 
 ```sh
 cmake -S . -B build/dev -DCMAKE_BUILD_TYPE=Debug     # add -G Ninja if installed
@@ -65,18 +109,13 @@ cmake --build build/dev -j
 ctest --test-dir build/dev --output-on-failure
 ```
 
-To produce the packaged app (macOS: a self-contained, ad-hoc-signed `DS Studio.app` with Qt bundled, plus the CLI) in `out/`:
-
-```sh
-cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DDS_STUDIO_GUI=ON
-cmake --build build/release --target package-gui -j
-```
+Packaging is covered under macOS above (`scripts/build.sh package` does the same).
 
 `CMakePresets.json` has `debug` and `release` presets (`cmake --preset debug && cmake --build --preset debug`) and, on Windows, `windows` and `windows-package`.
 
 If CMake cannot find Qt, point it at the install: `-DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/macos`. Pass `-DDS_STUDIO_GUI=OFF` to build only the CLI.
 
-### Outputs
+#### Outputs
 
 | Output | Location |
 | --- | --- |
@@ -84,7 +123,7 @@ If CMake cannot find Qt, point it at the install: `-DCMAKE_PREFIX_PATH=/path/to/
 | Window | `build/<dir>/src/gui/DS Studio.app` (macOS) |
 | Packaged app and CLI | `out/` (`package-gui` target; Qt is bundled and the app is ad-hoc signed on macOS) |
 
-### Keeping builds fast
+#### Keeping builds fast
 
 - **ccache** is used automatically when it is on your `PATH`. The cache outlives the build folder, so a clean build, a branch switch or a fresh clone only recompiles what is actually different (a clean Debug build dropped from about 20 s to about 4 s). Check it with `ccache -s`; opt out with `-DDS_STUDIO_CCACHE=OFF`.
 - **Ninja** schedules incremental builds faster than Makefiles. `scripts/build.sh` uses it for any new build folder once it is installed. An existing folder keeps its generator, so run `scripts/build.sh clean` once after installing it.
