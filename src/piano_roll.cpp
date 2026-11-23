@@ -39,7 +39,7 @@ PianoRoll build_piano_roll(const std::filesystem::path& archive, std::uint32_t i
     };
 
     std::array<unsigned, 16> program{};
-    bool any = false;
+    bool any = false, any_note = false;
     for (const auto& event : trace.events) {
         if (event.track >= program.size()) continue;
         if (event.kind == EventKind::program) {
@@ -53,6 +53,9 @@ PianoRoll build_piano_roll(const std::filesystem::path& archive, std::uint32_t i
             roll.notes.push_back({start, end, event.value, event.track, event.velocity, drum});
             roll.parts |= 1u << event.track;
             roll.seconds = std::max(roll.seconds, end);
+            roll.all_key_low = any_note ? std::min(roll.all_key_low, event.value) : event.value;
+            roll.all_key_high = any_note ? std::max(roll.all_key_high, event.value) : event.value;
+            any_note = true;
             if (!drum) {
                 roll.key_low = any ? std::min(roll.key_low, event.value) : event.value;
                 roll.key_high = any ? std::max(roll.key_high, event.value) : event.value;

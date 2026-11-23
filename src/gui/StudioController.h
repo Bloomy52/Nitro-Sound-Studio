@@ -66,6 +66,7 @@ class StudioController : public QObject
     Q_PROPERTY(double levelRight READ levelRight NOTIFY progressChanged)
     Q_PROPERTY(int volume READ volume NOTIFY changed)
     Q_PROPERTY(bool repeat READ repeat NOTIFY changed)
+    Q_PROPERTY(bool drumsOnPiano READ drumsOnPiano NOTIFY changed)  // percussion plays piano keys, or sits in its own box
     Q_PROPERTY(QString backend READ backend NOTIFY changed)
     // Exports
     Q_PROPERTY(bool exportBusy READ exportBusy NOTIFY changed)
@@ -84,6 +85,9 @@ class StudioController : public QObject
     Q_PROPERTY(int rollParts READ rollParts NOTIFY rollChanged)  // bit k: track k plays notes
     Q_PROPERTY(int rollKeyLow READ rollKeyLow NOTIFY rollChanged)
     Q_PROPERTY(int rollKeyHigh READ rollKeyHigh NOTIFY rollChanged)
+    Q_PROPERTY(bool rollHasDrums READ rollHasDrums NOTIFY rollChanged)
+    Q_PROPERTY(int rollAllKeyLow READ rollAllKeyLow NOTIFY rollChanged)  // the same range with percussion keys included
+    Q_PROPERTY(int rollAllKeyHigh READ rollAllKeyHigh NOTIFY rollChanged)
     // A stream's overview: float32 min/max pairs, one per column
     Q_PROPERTY(QByteArray waveform READ waveform NOTIFY rollChanged)
     Q_PROPERTY(int waveformChannels READ waveformChannels NOTIFY rollChanged)
@@ -131,6 +135,7 @@ public:
     double levelRight() const { return m_levelRight; }
     int volume() const { return m_volume; }
     bool repeat() const { return m_repeat; }
+    bool drumsOnPiano() const { return m_drumsOnPiano; }
     QString backend() const { return m_backend; }
     bool exportBusy() const { return m_exportThread.joinable(); }
     QString lastExport() const { return m_lastExport; }
@@ -147,6 +152,9 @@ public:
     int rollParts() const { return m_rollParts; }
     int rollKeyLow() const { return m_rollKeyLow; }
     int rollKeyHigh() const { return m_rollKeyHigh; }
+    bool rollHasDrums() const { return m_rollHasDrums; }
+    int rollAllKeyLow() const { return m_rollAllKeyLow; }
+    int rollAllKeyHigh() const { return m_rollAllKeyHigh; }
     QByteArray waveform() const { return m_waveform; }
     int waveformChannels() const { return m_waveformChannels; }
 
@@ -167,6 +175,7 @@ public Q_SLOTS:
     void seek(double seconds);          // streams only
     void setVolume(int percent);
     void setRepeat(bool on);
+    void setDrumsOnPiano(bool on);
     void setWavSeconds(int seconds);
     void setLoopMarkers(bool on);
     // Each export asks for a file first; the To variant takes it. Existing files are replaced only with overwrite.
@@ -237,11 +246,11 @@ private:
     std::unique_ptr<ds_studio::Playback> m_playback;
     double m_position = 0, m_duration = 0, m_levelLeft = 0, m_levelRight = 0;
     int m_volume = 80, m_wavSeconds = 120;
-    bool m_repeat = false, m_loopMarkers = true;
+    bool m_repeat = false, m_loopMarkers = true, m_drumsOnPiano = true, m_rollHasDrums = false;
 
     QString m_rollState = QStringLiteral("none"), m_rollKey, m_wantedKey;
     QByteArray m_rollNotes, m_waveform;
-    int m_rollCount = 0, m_rollParts = 0, m_rollKeyLow = 0, m_rollKeyHigh = 0, m_waveformChannels = 0;
+    int m_rollCount = 0, m_rollParts = 0, m_rollKeyLow = 0, m_rollKeyHigh = 0, m_rollAllKeyLow = 0, m_rollAllKeyHigh = 0, m_waveformChannels = 0;
     double m_rollSeconds = 0, m_rollLoopStart = -1, m_rollLoopEnd = -1;
     QVariantList m_facts;  // what the analysis learned about the selection
     std::thread m_analysisThread, m_exportThread;

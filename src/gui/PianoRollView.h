@@ -24,6 +24,7 @@ class PianoRollView : public QQuickItem
     Q_PROPERTY(int keyHigh READ keyHigh WRITE setKeyHigh NOTIFY inputChanged)
     Q_PROPERTY(double now READ now WRITE setNow NOTIFY inputChanged)  // seconds at the keyboard
     Q_PROPERTY(double viewSeconds READ viewSeconds WRITE setViewSeconds NOTIFY inputChanged)
+    Q_PROPERTY(bool drumsOnPiano READ drumsOnPiano WRITE setDrumsOnPiano NOTIFY inputChanged)
     Q_PROPERTY(int hiddenParts READ hiddenParts WRITE setHiddenParts NOTIFY inputChanged)
     Q_PROPERTY(double loopStart READ loopStart WRITE setLoopStart NOTIFY inputChanged)  // -1 without a loop
     Q_PROPERTY(double loopEnd READ loopEnd WRITE setLoopEnd NOTIFY inputChanged)
@@ -31,7 +32,7 @@ class PianoRollView : public QQuickItem
     Q_PROPERTY(bool foreground READ foreground WRITE setForeground NOTIFY inputChanged)  // notes and keys, or what is under them
     // Output
     Q_PROPERTY(int activeParts READ activeParts NOTIFY activeChanged)  // bit k: track k has a note sounding
-    Q_PROPERTY(bool hasDrums READ hasDrums NOTIFY noteDataChanged)
+    Q_PROPERTY(bool hasDrums READ drumBox NOTIFY inputChanged)  // the drum box is showing
     Q_PROPERTY(bool drumsLit READ drumsLit NOTIFY activeChanged)
     Q_PROPERTY(double keyTop READ keyTop NOTIFY layoutChanged)  // y of the line the notes land on
     Q_PROPERTY(double keysWidth READ keysWidth NOTIFY layoutChanged)
@@ -51,6 +52,9 @@ public:
     void setNow(double v) { if (v != m_now) { m_now = v; invalidate(); } }
     double viewSeconds() const { return m_view; }
     void setViewSeconds(double v) { if (v != m_view) { m_view = v; invalidate(); } }
+    bool drumsOnPiano() const { return m_drumsOnPiano; }
+    void setDrumsOnPiano(bool v) { if (v != m_drumsOnPiano) { m_drumsOnPiano = v; invalidate(); } }
+    bool drumBox() const { return m_hasDrums && !m_drumsOnPiano; }
     int hiddenParts() const { return m_hidden; }
     void setHiddenParts(int v) { if (v != m_hidden) { m_hidden = v; invalidate(); } }
     double loopStart() const { return m_loopStart; }
@@ -63,7 +67,6 @@ public:
     void setForeground(bool v) { if (v != m_foreground) { m_foreground = v; invalidate(); } }
 
     int activeParts() const { return m_active; }
-    bool hasDrums() const { return m_hasDrums; }
     bool drumsLit() const { return m_drumsLit; }
     double keyTop() const { return m_keyTop; }
     double keysWidth() const { return m_keysW; }
@@ -89,7 +92,7 @@ private:
     int firstFrom(double time) const;
 
     QByteArray m_data;
-    bool m_hasDrums = false, m_drumsLit = false, m_foreground = true;
+    bool m_hasDrums = false, m_drumsLit = false, m_drumsOnPiano = true, m_foreground = true;
     double m_longest = 0;
     int m_keyLow = 48, m_keyHigh = 72, m_hidden = 0, m_active = 0;
     double m_now = 0, m_view = 1, m_loopStart = -1, m_loopEnd = -1;

@@ -29,6 +29,73 @@ This is a **new, independent project**. It must not modify, depend on, or destab
 - **Testing:** Native C/C++ tests, golden-output comparisons, and Python utilities if helpful.
 - **Third-party candidates:** VGMTrans, SSEQPlayer, CyberBotX NCSF, DualRip, loveemu's sseq2mid, and vgmstream. **None is selected as an implementation dependency yet.**
 
+## Building
+
+### Requirements
+
+| Tool | Needed for | Notes |
+| --- | --- | --- |
+| C++17 compiler | everything | Apple Clang (Xcode command line tools), GCC or Clang on Linux, MSVC 2022+ on Windows |
+| CMake 3.20+ | everything | |
+| Python 3.8+ | tests | The test suites drive the CLI and the window fixture |
+| Qt 6.5+ (Core, Gui, Widgets, Qml, Quick, Test) | the window | Optional: without it only the `ds-studio` CLI is built |
+| ccache | faster rebuilds | Optional, picked up automatically |
+| Ninja | faster builds | Optional, used by `scripts/build.sh` when installed |
+
+On macOS: `brew install cmake qt ccache ninja`.
+
+### Quick start
+
+```sh
+scripts/build.sh            # Debug build into build/dev
+scripts/build.sh test       # build, then run all tests
+scripts/build.sh run        # build, then open DS Studio.app (macOS)
+scripts/build.sh release    # optimized build into build/release
+scripts/build.sh package    # release build, then fill out/ with the app and CLI
+scripts/build.sh clean      # delete the build folder (add `release` for the release one)
+```
+
+The script configures on first use, builds on every CPU core, and prints the ccache hit rate when it finishes.
+
+### Building without the script
+
+```sh
+cmake -S . -B build/dev -DCMAKE_BUILD_TYPE=Debug     # add -G Ninja if installed
+cmake --build build/dev -j
+ctest --test-dir build/dev --output-on-failure
+```
+
+To produce the packaged app (macOS: a self-contained, ad-hoc-signed `DS Studio.app` with Qt bundled, plus the CLI) in `out/`:
+
+```sh
+cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release -DDS_STUDIO_GUI=ON
+cmake --build build/release --target package-gui -j
+```
+
+`CMakePresets.json` has `debug` and `release` presets (`cmake --preset debug && cmake --build --preset debug`) and, on Windows, `windows` and `windows-package`.
+
+If CMake cannot find Qt, point it at the install: `-DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/macos`. Pass `-DDS_STUDIO_GUI=OFF` to build only the CLI.
+
+### Outputs
+
+| Output | Location |
+| --- | --- |
+| CLI | `build/<dir>/ds-studio` |
+| Window | `build/<dir>/src/gui/DS Studio.app` (macOS) |
+| Packaged app and CLI | `out/` (`package-gui` target; Qt is bundled and the app is ad-hoc signed on macOS) |
+
+### Keeping builds fast
+
+- **ccache** is used automatically when it is on your `PATH`. The cache outlives the build folder, so a clean build, a branch switch or a fresh clone only recompiles what is actually different (a clean Debug build dropped from about 20 s to about 4 s). Check it with `ccache -s`; opt out with `-DDS_STUDIO_CCACHE=OFF`.
+- **Ninja** schedules incremental builds faster than Makefiles. `scripts/build.sh` uses it for any new build folder once it is installed. An existing folder keeps its generator, so run `scripts/build.sh clean` once after installing it.
+- **Use Debug while iterating.** It compiles faster than Release; build `release` only for performance checks and packaging.
+- **Build only what you need.** `cmake --build build/dev --target ds-studio` builds just the CLI; `-DDS_STUDIO_GUI=OFF` skips Qt entirely.
+- **Sanitizers** (`-DDS_STUDIO_SANITIZERS=ON`, Clang or GCC) slow builds and runs; use them in a separate folder such as `build/asan`.
+
+### Piano roll: drums
+
+Percussion notes are drawn on the piano keys by default. The "Drums" chip above the roll (shown for songs with percussion) switches them to a separate drums box at the right edge; the choice is remembered between launches.
+
 ## Documents in this pack
 
 | File | Purpose |

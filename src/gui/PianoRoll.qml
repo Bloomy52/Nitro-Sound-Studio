@@ -24,7 +24,9 @@ Item {
     function unpack() {
         if (ready) {
             lanes.noteData = view.noteData = controller.rollNotes
-            let lo = controller.rollKeyLow - 2, hi = controller.rollKeyHigh + 2
+            const onKeys = controller.drumsOnPiano
+            let lo = (onKeys ? controller.rollAllKeyLow : controller.rollKeyLow) - 2
+            let hi = (onKeys ? controller.rollAllKeyHigh : controller.rollKeyHigh) + 2
             while (hi - lo < 23) { if (lo > 0) --lo; if (hi - lo < 23 && hi < 127) ++hi }
             lanes.keyLow = view.keyLow = Math.max(0, lo); lanes.keyHigh = view.keyHigh = Math.min(127, hi)
         } else {
@@ -34,6 +36,8 @@ Item {
         manualStart = 0
     }
     Connections { target: roll.controller; function onRollChanged() { roll.unpack() } }
+    readonly property bool drumsOnPiano: !controller || controller.drumsOnPiano
+    onDrumsOnPianoChanged: { const t = manualStart, h = hiddenParts; unpack(); manualStart = t; hiddenParts = h }
     Component.onCompleted: unpack()
 
     Rectangle { anchors.fill: parent; color: "#0b0d12" }
@@ -48,6 +52,7 @@ Item {
         viewSeconds: roll.viewSeconds
         loopStart: roll.loopStart
         loopEnd: roll.loopEnd
+        drumsOnPiano: roll.drumsOnPiano
     }
 
     FrameAnimation {
@@ -103,6 +108,7 @@ Item {
         now: roll.now
         viewSeconds: roll.viewSeconds
         hiddenParts: roll.hiddenParts
+        drumsOnPiano: roll.drumsOnPiano
         accent: roll.theme ? roll.theme.accent : "#46e0b0"
     }
 
