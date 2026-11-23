@@ -89,7 +89,7 @@ class RenderTest(unittest.TestCase):
             with wave.open(str(path), "rb") as output:
                 frames = output.readframes(output.getnframes())
             middle = struct.unpack_from("<2h", frames, 4 * 2000)
-            self.assertTrue(1900 < middle[0] < 2200, (name, middle))
+            self.assertTrue(3900 < middle[0] < 4300, (name, middle))
             renders[name] = frames
         self.assertEqual(renders["pcm8"], renders["pcm16"])
         self.assertEqual(renders["pcm8"], renders["adpcm"])

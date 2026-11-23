@@ -16,7 +16,7 @@ using namespace detail::driver;
 
 constexpr unsigned track_count = 16;
 constexpr auto unvisited = std::numeric_limits<std::uint64_t>::max();
-constexpr double signal_scale = 8192.0;
+constexpr double signal_scale = 16384.0;
 constexpr std::size_t trace_event_limit = 250000;
 
 struct Visit {
