@@ -8,6 +8,9 @@ test_sdats/
 renders/
 *.sdat
 *.nds
+*.wav
+*.midi
+*.sf2
 
 # Python
 __pycache__/
