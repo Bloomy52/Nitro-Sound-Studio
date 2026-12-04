@@ -154,4 +154,11 @@ if(BUILD_TESTING)
     # The window itself: the QML loads and binds to the controller with no warnings.
     add_test(NAME gui_smoke COMMAND ds-studio-gui --smoke-test)
     set_tests_properties(gui_controller gui_smoke PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    if(WIN32)
+        # Unpackaged test binaries need Qt's DLLs on PATH, including when launched by Python.
+        # Escape the Windows path separators so ENVIRONMENT keeps this as one assignment.
+        string(REPLACE ";" "\\;" DS_STUDIO_TEST_PATH "$ENV{PATH}")
+        set_property(TEST gui_controller gui_smoke APPEND PROPERTY ENVIRONMENT
+            "PATH=$<TARGET_FILE_DIR:Qt6::Core>\\;${DS_STUDIO_TEST_PATH}")
+    endif()
 endif()
