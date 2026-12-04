@@ -26,7 +26,7 @@ int main(int argc, char **argv)
     QApplication app(argc, argv);
     app.setOrganizationName("DS Studio");
     app.setApplicationName("DS Studio");
-    const QIcon icon(QStringLiteral(":/icons/DS studio icon.png"));
+    const QIcon icon(QStringLiteral(":/icons/ds-studio.png"));
     app.setWindowIcon(icon);
     if (smoke && icon.pixmap(32, 32).isNull()) {
         std::fputs("DS Studio icon failed to load\n", stderr);
