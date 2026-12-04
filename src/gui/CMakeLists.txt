@@ -20,9 +20,9 @@ qt_add_executable(ds-studio-gui WIN32 MACOSX_BUNDLE main.cpp)
 set_target_properties(ds-studio-gui PROPERTIES
     OUTPUT_NAME "DS Studio"
     MACOSX_BUNDLE_BUNDLE_NAME "DS Studio"
-    MACOSX_BUNDLE_GUI_IDENTIFIER "local.dsstudio.studio")
-qt_add_resources(ds-studio-gui app_icon PREFIX "/icons" BASE "${PROJECT_SOURCE_DIR}"
-                 FILES "${PROJECT_SOURCE_DIR}/DS studio icon.png")
+    MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.bloomy52.dsstudio")
+qt_add_resources(ds-studio-gui app_icon PREFIX "/icons" BASE "${CMAKE_CURRENT_SOURCE_DIR}/icons"
+                 FILES icons/ds-studio.png)
 if(APPLE)
     set_source_files_properties(DSStudio.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     target_sources(ds-studio-gui PRIVATE DSStudio.icns)
