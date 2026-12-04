@@ -40,6 +40,21 @@ target_link_libraries(ds-studio-gui PRIVATE ds_studio_gui Qt6::Gui Qt6::Qml Qt6:
 if(DS_STUDIO_SANITIZERS)
     target_link_options(ds-studio-gui PRIVATE -fsanitize=address,undefined)
 endif()
+# Documents every package carries beside the programs (THIRD_PARTY_NOTICES.md explains them):
+#   README.md, LICENSE (GPL-3.0), THIRD_PARTY_NOTICES.md
+#   licenses/           the licenses of bundled and adapted third-party code, Qt's included
+set(DS_STUDIO_PKG_DOCS "${PROJECT_SOURCE_DIR}/README.md" "${PROJECT_SOURCE_DIR}/LICENSE"
+    "${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md")
+function(ds_studio_install_docs)
+    install(FILES ${DS_STUDIO_PKG_DOCS} DESTINATION .)
+    install(FILES "${PROJECT_SOURCE_DIR}/third_party/miniaudio/LICENSE" DESTINATION licenses
+            RENAME miniaudio-LICENSE.txt)
+    install(FILES "${PROJECT_SOURCE_DIR}/src/sdatxtract-LICENSE.md" DESTINATION licenses
+            RENAME sdatxtract-LICENSE.md)
+    install(FILES "${PROJECT_SOURCE_DIR}/third_party/licenses/LGPL-3.0.txt" DESTINATION licenses
+            RENAME Qt-LGPL-3.0.txt)
+endfunction()
+
 # Windows: `cmake --build --preset windows-package` (or `cmake --install build/windows --config Release`)
 # puts the whole package in out/, laid out so the folder people open is tidy:
 #   out/DS Studio.exe   a small launcher, the one program to find
@@ -54,7 +69,7 @@ if(WIN32)
     install(TARGETS ds-studio-gui RUNTIME DESTINATION ${DS_STUDIO_RUNTIME_DIR})
     install(PROGRAMS $<TARGET_FILE:ds-launcher> DESTINATION . RENAME "DS Studio.exe")
     install(TARGETS ds-studio RUNTIME DESTINATION cli)
-    install(FILES "${PROJECT_SOURCE_DIR}/README.md" DESTINATION .)
+    ds_studio_install_docs()
     # The window and the CLI use the dynamic MSVC runtime (Qt requires it): put its DLLs beside each, so the
     # package runs without the Visual C++ Redistributable installed.
     set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
@@ -78,6 +93,8 @@ if(WIN32)
         # Clear only what the package owns: the prefix may be a folder with other things in it.
         COMMAND ${CMAKE_COMMAND} -E rm -rf "${CMAKE_INSTALL_PREFIX}/${DS_STUDIO_RUNTIME_DIR}" "${CMAKE_INSTALL_PREFIX}/cli"
                 "${CMAKE_INSTALL_PREFIX}/DS Studio.exe" "${CMAKE_INSTALL_PREFIX}/README.md"
+                "${CMAKE_INSTALL_PREFIX}/LICENSE" "${CMAKE_INSTALL_PREFIX}/THIRD_PARTY_NOTICES.md"
+                "${CMAKE_INSTALL_PREFIX}/licenses"
         COMMAND ${CMAKE_COMMAND} --install "${CMAKE_BINARY_DIR}" --config $<CONFIG>
         DEPENDS ds-studio-gui ds-launcher ds-studio
         COMMENT "Packaging DS Studio into ${CMAKE_INSTALL_PREFIX}"
@@ -90,14 +107,16 @@ endif()
 if(APPLE)
     install(TARGETS ds-studio-gui BUNDLE DESTINATION .)
     install(TARGETS ds-studio RUNTIME DESTINATION cli)
-    install(FILES "${PROJECT_SOURCE_DIR}/README.md" DESTINATION .)
-    # Qt's own deploy script hands macdeployqt relative plugin paths that it cannot resolve, and macdeployqt -qmldir
-    # would scan every QML file: scan one that imports only what Studio.qml does, and call the tool directly.
+    ds_studio_install_docs()
+    # Qt's own deploy script hands macdeployqt relative plugin paths that it cannot resolve: call the tool directly,
+    # with the QML modules the window imports (package_mac.cmake copies them from Qt's QML folder).
     get_target_property(DS_STUDIO_MACDEPLOYQT Qt6::macdeployqt IMPORTED_LOCATION)
     install(CODE "
         set(MACDEPLOYQT \"${DS_STUDIO_MACDEPLOYQT}\")
-        set(QML_SCAN_DIR \"${CMAKE_CURRENT_BINARY_DIR}/qml_imports\")
+        set(QT_QML_DIR \"${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}\")
         set(PKG_APP \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/DS Studio.app\")
+        set(PKG_DOCS_DIR \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\")
+        set(LGPL21 \"${PROJECT_SOURCE_DIR}/third_party/licenses/LGPL-2.1.txt\")
         include(\"${CMAKE_CURRENT_SOURCE_DIR}/package_mac.cmake\")")
     add_custom_target(package-gui
         # Clear only what the package owns: the prefix may be a folder with other things in it.
