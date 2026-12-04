@@ -2,6 +2,8 @@
 
 A cross-platform desktop app and command-line tool for exploring, playing and exporting Nintendo DS sound archives (`.sdat`, the Nitro Composer / NITRO-System format used by most DS and DSi games).
 
+WAV exports use a loop count (1, 2, 3, 4 or 8 passes; default 2), keeping the intro once. Detected loops are embedded as standard WAV `smpl` loop points. Finite sequences play to their ending. The CLI accepts `--loops <count>` (1–100); `--max-seconds` remains available as a duration cap. A one-hour safety cap applies by default.
+
 - Browse an SDAT's sequences (SSEQ), sound effects (SSAR), banks (SBNK), wave archives (SWAR) and streams (STRM)
 - Play sequences and streams in real time, with loops, through a built-in software synthesizer
 - Watch a live piano roll and waveform while a song plays
