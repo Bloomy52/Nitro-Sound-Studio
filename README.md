@@ -84,6 +84,8 @@ ctest --preset windows                      # optional: run the tests
 cmake --build --preset windows-package      # package into out/
 ```
 
+CTest sets Qt's DLL path automatically for the GUI tests; no manual `PATH` change or packaging step is needed.
+
 Day to day, `cmake --build --preset windows-package` on its own is enough: it builds everything it packages. Run the configure step only on a fresh checkout or after changing a `CMakeLists.txt` or the preset, and the plain build step only when you also want the test executables (for `ctest`).
 
 The package step runs `cmake --install` (clearing only what it owns in `out/` first), so the result is a self-contained folder that runs without Qt or the Visual C++ Redistributable installed:

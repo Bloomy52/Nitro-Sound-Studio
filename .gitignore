@@ -26,6 +26,8 @@ __pycache__/
 .DS_Store
 Thumbs.db
 [Dd]esktop.ini
+pwsh.log
+
 
 # Local planning notes (kept on disk, not published)
 milestones/

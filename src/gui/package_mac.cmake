@@ -1,28 +1,46 @@
-# Run at install time on macOS. Input: PKG_APP (the installed DS Studio.app), MACDEPLOYQT, QML_SCAN_DIR.
-# Studio.qml only imports QtQuick, QtQuick.Controls.Basic and QtQuick.Layouts. Let macdeployqt copy Qt's frameworks,
-# plugins and QML modules for just those imports, and point every binary at them.
-file(WRITE "${QML_SCAN_DIR}/imports.qml" "import QtQuick\nimport QtQuick.Controls.Basic\nimport QtQuick.Layouts\nItem {}\n")
-execute_process(COMMAND "${MACDEPLOYQT}" "${PKG_APP}" "-qmldir=${QML_SCAN_DIR}" -appstore-compliant -always-overwrite
+# Run at install time on macOS. Input: PKG_APP (the installed DS Studio.app), MACDEPLOYQT, QT_QML_DIR.
+# Studio.qml only imports QtQuick, QtQuick.Controls.Basic and QtQuick.Layouts. macdeployqt's -qmldir scan would copy
+# each imported module's whole folder, and the QtQuick folder holds every QtQuick module installed (Qt 3D, the
+# virtual keyboard, PDF, ...): thousands of files it then rewrites one by one. Copy just the modules those imports
+# load instead (each one's own files, not its subfolders), and let macdeployqt deploy what their plugins link.
+set(qml "${PKG_APP}/Contents/Resources/qml")
+set(qml_plugins "${PKG_APP}/Contents/PlugIns/quick")
+file(MAKE_DIRECTORY "${qml_plugins}")
+set(deploy_args "")
+foreach(m QML QtQml QtQml/Models QtQml/WorkerScript QtQuick QtQuick/Window QtQuick/Templates QtQuick/Layouts
+          QtQuick/Controls QtQuick/Controls/impl QtQuick/Controls/Basic QtQuick/Controls/Basic/impl)
+    if(NOT EXISTS "${QT_QML_DIR}/${m}/qmldir")
+        message(FATAL_ERROR "QML module ${m} not found in ${QT_QML_DIR}")
+    endif()
+    file(GLOB files LIST_DIRECTORIES false "${QT_QML_DIR}/${m}/*")
+    file(MAKE_DIRECTORY "${qml}/${m}")
+    foreach(f ${files})
+        get_filename_component(n "${f}" NAME)
+        # Homebrew's QML folder is symlinks into Qt's keg: copy what they point at.
+        get_filename_component(f "${f}" REALPATH)
+        if(n MATCHES "\\.dylib$")
+            # Code belongs in PlugIns, not Resources (codesign seals Resources as data): link it from the module,
+            # as macdeployqt does.
+            file(COPY "${f}" DESTINATION "${qml_plugins}")
+            file(RELATIVE_PATH rel "${qml}/${m}" "${qml_plugins}/${n}")
+            file(CREATE_LINK "${rel}" "${qml}/${m}/${n}" SYMBOLIC)
+            list(APPEND deploy_args "-executable=${qml_plugins}/${n}")
+        else()
+            file(COPY "${f}" DESTINATION "${qml}/${m}")
+        endif()
+    endforeach()
+endforeach()
+execute_process(COMMAND "${MACDEPLOYQT}" "${PKG_APP}" ${deploy_args} -appstore-compliant -always-overwrite
     RESULT_VARIABLE result)
 if(NOT result STREQUAL "0")
     message(FATAL_ERROR "macdeployqt failed on ${PKG_APP} (${result})")
 endif()
 
-# macdeployqt follows Qt's `depends` lines and ships every Controls style, the QML dialogs, shapes, particles and so
-# on. Drop what the window never loads (the audit below fails the install if that went too far).
-set(qml "${PKG_APP}/Contents/Resources/qml")
-foreach(s Fusion Imagine Material Universal FluentWinUI3 Native iOS macOS designer)
-    file(REMOVE_RECURSE "${qml}/QtQuick/Controls/${s}")
-endforeach()
-foreach(m QtQuick/Dialogs QtQuick/Effects QtQuick/Shapes QtQuick/NativeStyle QtQuick/Particles QtQuick/Timeline
-          QtQuick/VectorImage QtQuick/tooling QtQuick/LocalStorage QtQml/XmlListModel QtQml/DesignSupport Qt/labs)
-    file(REMOVE_RECURSE "${qml}/${m}")
-endforeach()
 # The window does no networking and its one image is a PNG that QtGui reads itself.
 file(REMOVE_RECURSE "${PKG_APP}/Contents/PlugIns/tls" "${PKG_APP}/Contents/PlugIns/networkinformation"
      "${PKG_APP}/Contents/PlugIns/imageformats" "${PKG_APP}/Contents/PlugIns/iconengines"
-     "${PKG_APP}/Contents/PlugIns/sqldrivers")
-set(re "(quickcontrols2(fusion|imagine|material|universal|fluentwinui3|ios|macos|native)|quickdialogs|quickeffects|effectsplugin|qmlshapes|quickshapes|nativestyle|quickparticles|particlesplugin|quickvectorimage|vectorimagehelpers|labsstylekit|folderlistmodel|quicktooling|qmlxmllistmodel|qmllocalstorage|qmldesignsupport|quicktimeline|qt6sql|qtsql|qtsvg)")
+     "${PKG_APP}/Contents/PlugIns/sqldrivers" "${PKG_APP}/Contents/PlugIns/platforminputcontexts")
+set(re "(quickcontrols2(fusion|imagine|material|universal|fluentwinui3|ios|macos|native)|quickdialogs|quickeffects|effectsplugin|qmlshapes|quickshapes|nativestyle|quickparticles|particlesplugin|quickvectorimage|vectorimagehelpers|labsstylekit|folderlistmodel|quicktooling|qmlxmllistmodel|qmllocalstorage|qmldesignsupport|quicktimeline|qt6sql|qtsql|qtsvg|qt3d|scene2d|scene3d|virtualkeyboard|qtvkb|hunspell|multimedia|qtpdf|pdfquick|shadertools|statemachine)")
 file(GLOB_RECURSE bins LIST_DIRECTORIES false "${PKG_APP}/Contents/Frameworks/*" "${PKG_APP}/Contents/PlugIns/*")
 foreach(b ${bins})
     get_filename_component(n "${b}" NAME)
@@ -40,6 +58,94 @@ foreach(f ${fw})
         file(REMOVE_RECURSE "${f}")
     endif()
 endforeach()
+# The helper libraries only those plugins used (webp, tiff, ...) are now loaded by nothing:
+# drop every loose dylib no remaining binary links, until none is left to drop.
+set(dropped 1)
+while(dropped)
+    set(dropped 0)
+    set(links "")
+    # Only binaries: the executable, each framework's library, and every dylib (libraries, plugins, QML plugins).
+    file(GLOB bins LIST_DIRECTORIES false "${PKG_APP}/Contents/MacOS/*"
+         "${PKG_APP}/Contents/Frameworks/*.framework/Versions/A/*")
+    file(GLOB_RECURSE dylibs LIST_DIRECTORIES false "${PKG_APP}/Contents/*.dylib")
+    list(APPEND bins ${dylibs})
+    foreach(b ${bins})
+        if(IS_SYMLINK "${b}")
+            continue()
+        endif()
+        execute_process(COMMAND otool -L "${b}" OUTPUT_VARIABLE out ERROR_QUIET RESULT_VARIABLE result)
+        if(result STREQUAL "0")
+            # Drop the header line, and a library's own install name, which is no link to itself.
+            get_filename_component(own "${b}" NAME)
+            # (Not REGEX REPLACE "^...": CMake re-anchors ^ after each match and would drop every line.)
+            string(FIND "${out}" "\n" eol)
+            math(EXPR eol "${eol} + 1")
+            string(SUBSTRING "${out}" ${eol} -1 out)
+            string(REPLACE "/${own} " "/(self) " out "${out}")
+            string(APPEND links "${out}")
+        endif()
+    endforeach()
+    file(GLOB libs LIST_DIRECTORIES false "${PKG_APP}/Contents/Frameworks/*.dylib")
+    foreach(lib ${libs})
+        get_filename_component(n "${lib}" NAME)
+        string(FIND "${links}" "/${n} " used)
+        if(used EQUAL -1)
+            file(REMOVE "${lib}")
+            set(dropped 1)
+        endif()
+    endforeach()
+endwhile()
+
+# Licenses. Every library left beside Qt's frameworks was copied in by macdeployqt from the Homebrew install Qt came
+# from: put each formula's license files into licenses/<formula>/ of the package. A library whose license cannot be
+# found fails the install, as an unresolved link does below. Input: PKG_DOCS_DIR (holds LICENSE, licenses/), LGPL21.
+get_filename_component(deploy_real "${MACDEPLOYQT}" REALPATH)
+string(REGEX REPLACE "/Cellar/.*$" "" brew "${deploy_real}")
+# glib ships no license file; gettext's COPYING is the GPL of its tools, while libintl is LGPL-2.1-or-later.
+set(lgpl21_formulas glib gettext)
+file(GLOB libs LIST_DIRECTORIES false "${PKG_APP}/Contents/Frameworks/*.dylib")
+foreach(lib ${libs})
+    get_filename_component(n "${lib}" NAME)
+    set(origin "")
+    if(EXISTS "${brew}/lib/${n}")
+        set(origin "${brew}/lib/${n}")
+    else()
+        file(GLOB origin "${brew}/opt/*/lib/${n}")  # keg-only formulas such as icu4c
+        list(SORT origin)
+        list(LENGTH origin count)
+        if(count GREATER 0)
+            list(GET origin 0 origin)
+        endif()
+    endif()
+    get_filename_component(origin "${origin}" REALPATH)
+    if(NOT origin MATCHES "/Cellar/([^/]+)/([^/]+)/")
+        message(FATAL_ERROR "${n} is bundled, but its Homebrew formula (and so its license) was not found")
+    endif()
+    set(formula "${CMAKE_MATCH_1}")
+    set(keg "${brew}/Cellar/${CMAKE_MATCH_1}/${CMAKE_MATCH_2}")
+    set(dest "${PKG_DOCS_DIR}/licenses/${formula}")
+    if(formula IN_LIST lgpl21_formulas)
+        file(COPY "${LGPL21}" DESTINATION "${dest}")
+        continue()
+    endif()
+    file(GLOB candidates LIST_DIRECTORIES false "${keg}/*")
+    set(found 0)
+    foreach(c ${candidates})
+        get_filename_component(cn "${c}" NAME)
+        string(TOLOWER "${cn}" lower)
+        if(lower MATCHES "^(licen[cs]e|copying|copyright|notice)")
+            file(COPY "${c}" DESTINATION "${dest}")
+            set(found 1)
+        endif()
+    endforeach()
+    if(NOT found)
+        message(FATAL_ERROR "${n} is bundled, but ${keg} has no license file: add it to THIRD_PARTY_NOTICES.md and here")
+    endif()
+endforeach()
+# And inside the bundle, so DS Studio.app carries them when it travels without the rest of the package.
+file(COPY "${PKG_DOCS_DIR}/LICENSE" "${PKG_DOCS_DIR}/THIRD_PARTY_NOTICES.md" "${PKG_DOCS_DIR}/licenses"
+     DESTINATION "${PKG_APP}/Contents/Resources")
+message(STATUS "Package licenses: bundled libraries' licenses are in licenses/")
 
 # The bundle must not point at Qt (or anything else) outside itself: audit it, then re-sign it ad hoc, since
 # rewriting the load paths invalidated the signatures and Apple silicon refuses to run unsigned code.
@@ -74,7 +180,9 @@ foreach(b ${bins})
         elseif(d MATCHES "^@executable_path/")
             string(REPLACE "@executable_path/" "${PKG_APP}/Contents/MacOS/" target "${d}")
         elseif(d MATCHES "^@loader_path/")
-            get_filename_component(dir "${b}" DIRECTORY)
+            # dyld resolves it from the loading file's real location, not from a framework's top-level symlink.
+            get_filename_component(dir "${b}" REALPATH)
+            get_filename_component(dir "${dir}" DIRECTORY)
             string(REPLACE "@loader_path/" "${dir}/" target "${d}")
         elseif(d MATCHES "^(/usr/lib/|/System/Library/)")
             continue()
