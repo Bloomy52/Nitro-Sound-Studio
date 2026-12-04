@@ -451,17 +451,17 @@ ApplicationWindow {
                             Btn { Layout.fillWidth: true; text: qsTr("Export WAV…"); enabled: studio.canExportWav && !studio.exportBusy; onClicked: studio.exportWav() }
                             ColumnLayout {
                                 Layout.fillWidth: true; spacing: 4; visible: studio.kind === "sequence" || studio.kind === "effect"
-                                Label { text: qsTr("Longest WAV, in seconds"); color: theme.muted; font.pixelSize: 12 }
+                                Label { text: qsTr("WAV loop count"); color: theme.muted; font.pixelSize: 12 }
                                 Row {
                                     spacing: 4
                                     Repeater {
-                                        model: [30, 60, 120, 300, 600]
+                                        model: [1, 2, 3, 4, 8]
                                         delegate: Rectangle {
                                             width: 44; height: 26; radius: 5
-                                            readonly property bool on: studio.wavSeconds === modelData
+                                            readonly property bool on: studio.wavLoops === modelData
                                             color: on ? theme.hover : theme.raised; border.color: on ? theme.accent : theme.line
                                             Text { anchors.centerIn: parent; text: modelData; color: on ? theme.text : theme.muted; font.pixelSize: 12 }
-                                            MouseArea { anchors.fill: parent; onClicked: studio.setWavSeconds(modelData) }
+                                            MouseArea { anchors.fill: parent; onClicked: studio.setWavLoops(modelData) }
                                         }
                                     }
                                 }

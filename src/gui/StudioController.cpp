@@ -96,7 +96,7 @@ StudioController::StudioController(QSettings *settings, bool nullDevice, QObject
     m_volume = std::clamp(m_settings->value(QStringLiteral("volume"), 80).toInt(), 0, 100);
     m_repeat = m_settings->value(QStringLiteral("repeat"), false).toBool();
     m_drumsOnPiano = m_settings->value(QStringLiteral("drumsOnPiano"), true).toBool();
-    m_wavSeconds = std::clamp(m_settings->value(QStringLiteral("wavSeconds"), 120).toInt(), 1, 3600);
+    m_wavLoops = std::clamp(m_settings->value(QStringLiteral("wavLoops"), 2).toInt(), 1, 100);
     m_loopMarkers = m_settings->value(QStringLiteral("loopMarkers"), true).toBool();
     m_songNamesChoice = m_settings->value(QStringLiteral("songNames"), m_songNamesChoice).toString();
     loadSongNames({QStringLiteral(":/song-names")});  // song-names/*.json of the source tree, compiled in
@@ -285,7 +285,7 @@ void StudioController::saveSettings()
     m_settings->setValue(QStringLiteral("volume"), m_volume);
     m_settings->setValue(QStringLiteral("repeat"), m_repeat);
     m_settings->setValue(QStringLiteral("drumsOnPiano"), m_drumsOnPiano);
-    m_settings->setValue(QStringLiteral("wavSeconds"), m_wavSeconds);
+    m_settings->setValue(QStringLiteral("wavLoops"), m_wavLoops);
     m_settings->setValue(QStringLiteral("loopMarkers"), m_loopMarkers);
     m_settings->setValue(QStringLiteral("songNames"), m_songNamesChoice);
     m_settings->sync();
@@ -838,9 +838,9 @@ void StudioController::setRepeat(bool on)
     Q_EMIT changed();
 }
 
-void StudioController::setWavSeconds(int seconds)
+void StudioController::setWavLoops(int loops)
 {
-    m_wavSeconds = std::clamp(seconds, 1, 3600);
+    m_wavLoops = std::clamp(loops, 1, 100);
     saveSettings();
     Q_EMIT changed();
 }
@@ -933,7 +933,7 @@ bool StudioController::beginExport(Export what, const QString &file, bool overwr
     const auto archive = fsPath(m_path);
     const auto destination = fsPath(written);
     const auto target = *t;
-    const int seconds = m_wavSeconds;
+    const int loops = m_wavLoops;
     const bool markers = m_loopMarkers;
     m_error.clear();
     m_status = tr("Exporting %1…").arg(info.fileName());
@@ -947,12 +947,12 @@ bool StudioController::beginExport(Export what, const QString &file, bool overwr
                     message = QObject::tr("Saved the stream as WAV");
                 } else {
                     const auto report = render_wav(archive, target.index, target.effect, destination, wavRate,
-                                                   static_cast<unsigned>(seconds));
+                                                   3600, static_cast<unsigned>(loops));
                     if (report.state != PlaybackState::finished && report.state != PlaybackState::playing)
                         throw std::runtime_error(std::string(playback_state_name(report.state)) + " at track "
                                                  + std::to_string(report.stop_track));
                     message = QObject::tr("Saved %1 s of audio").arg(double(report.frames) / wavRate, 0, 'f', 1);
-                    if (report.state == PlaybackState::playing) message += QObject::tr(" (length limit reached)");
+                    if (report.state == PlaybackState::playing && !report.export_loop) message += QObject::tr(" (safety limit reached)");
                     if (report.export_loop) message += QObject::tr(", with loop points");
                 }
             } else if (what == Export::midi) {

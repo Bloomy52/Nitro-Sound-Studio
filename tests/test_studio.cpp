@@ -545,7 +545,7 @@ private Q_SLOTS:
             StudioController a(&settings, true);
             a.setVolume(35);
             a.setRepeat(true);
-            a.setWavSeconds(60);
+            a.setWavLoops(3);
             a.setLoopMarkers(false);
             a.openArchive(fixture());
         }
@@ -553,7 +553,7 @@ private Q_SLOTS:
         StudioController b(&settings, true);
         QCOMPARE(b.volume(), 35);
         QVERIFY(b.repeat());
-        QCOMPARE(b.wavSeconds(), 60);
+        QCOMPARE(b.wavLoops(), 3);
         QVERIFY(!b.loopMarkers());
         QCOMPARE(b.recent().size(), 1);
     }
