@@ -62,11 +62,12 @@ void write_loop(OutputFile& output, unsigned rate, std::uint64_t first, std::uin
 PlaybackReport render_wav(const std::filesystem::path& archive, std::uint32_t index,
                           std::optional<std::uint32_t> effect,
                           const std::filesystem::path& destination, unsigned rate,
-                          unsigned seconds) {
+                          unsigned seconds, unsigned loops) {
+    if (loops > 100) throw std::invalid_argument("Loop count must be between 1 and 100");
     if (seconds == 0 || seconds > 3600) {
         throw std::invalid_argument("Duration limit must be between 1 and 3600 seconds");
     }
-    const auto frame_limit = static_cast<std::uint64_t>(rate) * seconds;
+    auto frame_limit = static_cast<std::uint64_t>(rate) * seconds;
     if (frame_limit > (std::numeric_limits<std::uint32_t>::max() - 36u - sampler_chunk_size) / 4u) {
         throw std::invalid_argument("Duration exceeds classic RIFF size");
     }
@@ -81,7 +82,17 @@ PlaybackReport render_wav(const std::filesystem::path& archive, std::uint32_t in
     while (player.report().frames < frame_limit) {
         const auto request = static_cast<std::size_t>(std::min<std::uint64_t>(
             samples.size() / 2, frame_limit - player.report().frames));
-        const auto frames = player.read_frames(samples.data(), request);
+        auto frames = player.read_frames(samples.data(), request);
+        if (loops && player.report().export_loop) {
+            const auto& loop = *player.report().export_loop;
+            const auto end = loop.first_frame + (loop.repeat_frame - loop.first_frame) * loops;
+            frame_limit = std::min(frame_limit, end);
+            const auto before = player.report().frames - frames;
+            if (before > frame_limit) {
+                throw std::runtime_error("Loop points were resolved after the requested export ending");
+            }
+            frames = static_cast<std::size_t>(std::min<std::uint64_t>(frames, frame_limit - before));
+        }
         for (std::size_t i = 0; i < frames * 2; ++i) {
             const auto sample = static_cast<std::uint16_t>(samples[i]);
             bytes[2 * i] = static_cast<std::uint8_t>(sample);
@@ -91,7 +102,8 @@ PlaybackReport render_wav(const std::filesystem::path& archive, std::uint32_t in
         if (frames < request) break;
     }
 
-    const auto report = player.report();
+    auto report = player.report();
+    report.frames = std::min(report.frames, frame_limit);
     if (report.state == PlaybackState::finished || report.state == PlaybackState::playing) {
         const auto& loop = report.export_loop;
         const bool has_loop = loop && loop->first_frame < loop->repeat_frame

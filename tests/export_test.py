@@ -148,6 +148,27 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(riff[0], b"RIFF")
         self.assertNotIn(b"smpl", dict(riff_chunks(riff[1][4:])))
 
+    def test_wav_loop_count_and_embedded_points(self):
+        # Four intro ticks, followed by a twelve-tick loop at 96 ticks/second.
+        commands = bytes([0x80, 4, 60, 127, 12, 0x94, 2, 0, 0])
+        for loops in (1, 2, 3):
+            with self.subTest(loops=loops):
+                wave = self.invoke("render", commands, f"loops-{loops}.wav",
+                                   "--rate", "8000", "--loops", str(loops))
+                riff, = riff_chunks(wave)
+                chunks = dict(riff_chunks(riff[1][4:]))
+                start, end = struct.unpack_from("<II", chunks[b"smpl"], 44)
+                self.assertGreater(start, 0)
+                self.assertEqual(len(chunks[b"data"]) // 4,
+                                 start + (end + 1 - start) * loops)
+                self.assertEqual(struct.unpack_from("<I", chunks[b"smpl"], 28)[0], 1)
+
+    def test_wav_loop_count_preserves_finite_ending(self):
+        commands = bytes([60, 127, 12, 0xff])
+        one = self.invoke("render", commands, "one.wav", "--loops", "1")
+        three = self.invoke("render", commands, "three.wav", "--loops", "3")
+        self.assertEqual(one, three)
+
     def test_soundfont_links_samples_and_drum_preset(self):
         commands = bytes([0x81, 2, 60, 127, 12, 61, 127, 12, 0xff])
         result = self.invoke("export-sf2", commands, "bank.sf2", drum=True)
