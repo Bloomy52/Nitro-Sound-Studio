@@ -1,15 +1,15 @@
 # Third-party notices
 
-DS Studio is licensed under the GNU General Public License v3.0 (`LICENSE`).
+Nitro Sound Studio is licensed under the GNU General Public License v3.0 (`LICENSE`).
 
 ## Source code
 
 As section 6(d) of the GPL-3.0 allows, the Corresponding Source of each package is offered from the same place as the package:
 
-- **DS Studio:** <https://github.com/Bloomy52/DS-Studio>. Each release is tagged, and its release page has the source archive next to the packages.
+- **Nitro Sound Studio:** <https://github.com/Bloomy52/DS-Studio>. Each release is tagged, and its release page has the source archive next to the packages.
 - **Qt and the other bundled libraries:** from the upstream locations linked below, for the versions the package was built with.
 
-DS Studio includes, adapts or bundles the following third-party code. Each component keeps its own license. In a packaged build, the license texts are in the `licenses/` folder next to this file (on macOS, also inside `DS Studio.app/Contents/Resources/`).
+Nitro Sound Studio includes, adapts or bundles the following third-party code. Each component keeps its own license. In a packaged build, the license texts are in the `licenses/` folder next to this file (on macOS, also inside `Nitro Sound Studio.app/Contents/Resources/`).
 
 ## In the source code
 
@@ -22,7 +22,7 @@ DS Studio includes, adapts or bundles the following third-party code. Each compo
 
 The window uses the [Qt framework](https://www.qt.io) under the GNU Lesser General Public License v3.0 (`licenses/Qt-LGPL-3.0.txt`, which supplements the GPL-3.0 in `LICENSE`). Packaged builds bundle Qt's libraries, plugins and QML modules unmodified and dynamically linked:
 
-- macOS: the frameworks in `DS Studio.app/Contents/Frameworks` and the plugins and QML modules beside them (built by Homebrew)
+- macOS: the frameworks in `Nitro Sound Studio.app/Contents/Frameworks` and the plugins and QML modules beside them (built by Homebrew)
 - Windows: the `Qt6*.dll` files, `plugins/` and `qml/` in `runtime/` (Qt's official MSVC build)
 
 You may replace them with your own build of a compatible Qt version. Qt's source code is at <https://download.qt.io/official_releases/qt/> and <https://code.qt.io>; the Homebrew build's recipe and patches are at <https://formulae.brew.sh>.
@@ -31,7 +31,7 @@ Qt itself contains third-party code under its own licenses. Qt lists those compo
 
 ## Libraries bundled in the macOS package
 
-macdeployqt copies the libraries the Homebrew build of Qt links against into `DS Studio.app/Contents/Frameworks`. Their license files are packaged in `licenses/<formula>/`.
+macdeployqt copies the libraries the Homebrew build of Qt links against into `Nitro Sound Studio.app/Contents/Frameworks`. Their license files are packaged in `licenses/<formula>/`.
 
 | Library | License |
 | --- | --- |

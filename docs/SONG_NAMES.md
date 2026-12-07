@@ -2,7 +2,7 @@
 
 A song-names file gives the sequences and streams of one game their real titles in the library list (`Route 201` instead of `SEQ_BGM_0042`). It is display metadata only. It never changes what is played, the sequence → bank → wave links, the piano roll or the exports' contents.
 
-The format follows JAudio Studio's song catalogs. "Catalog" is not used here because DS Studio already calls the parsed contents of an SDAT its catalog.
+The format follows JAudio Studio's song catalogs. "Catalog" is not used here because Nitro Sound Studio already calls the parsed contents of an SDAT its catalog.
 
 ## How it behaves
 

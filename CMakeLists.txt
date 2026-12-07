@@ -75,7 +75,7 @@ target_link_libraries(ds-studio PRIVATE ds_studio_export ds_studio_playback)
 ds_studio_configure(ds-studio)
 
 # The window: optional, needs Qt 6.5+ (Quick for the window, Widgets for the file dialogs, Test for its tests).
-option(DS_STUDIO_GUI "Build the Qt Quick window (DS Studio.app) when Qt 6 is found" ON)
+option(DS_STUDIO_GUI "Build the Qt Quick window (Nitro Sound Studio.app) when Qt 6 is found" ON)
 if(DS_STUDIO_GUI)
   find_package(Qt6 6.5 QUIET COMPONENTS Core Gui Widgets Qml Quick Test)
   if(Qt6_FOUND)

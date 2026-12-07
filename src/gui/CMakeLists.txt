@@ -18,9 +18,9 @@ endif()
 
 qt_add_executable(ds-studio-gui WIN32 MACOSX_BUNDLE main.cpp)
 set_target_properties(ds-studio-gui PROPERTIES
-    OUTPUT_NAME "DS Studio"
-    MACOSX_BUNDLE_BUNDLE_NAME "DS Studio"
-    MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.bloomy52.dsstudio")
+    OUTPUT_NAME "Nitro Sound Studio"
+    MACOSX_BUNDLE_BUNDLE_NAME "Nitro Sound Studio"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.bloomy52.ntrsndstudio")
 qt_add_resources(ds-studio-gui app_icon PREFIX "/icons" BASE "${CMAKE_CURRENT_SOURCE_DIR}/icons"
                  FILES icons/ds-studio.png)
 if(APPLE)
@@ -57,17 +57,17 @@ endfunction()
 
 # Windows: `cmake --build --preset windows-package` (or `cmake --install build/windows --config Release`)
 # puts the whole package in out/, laid out so the folder people open is tidy:
-#   out/DS Studio.exe   a small launcher, the one program to find
-#   out/runtime/        the window, its Qt libraries, plugins and QML modules
-#   out/cli/            ds-studio.exe, the command-line tools
+#   out/Nitro Sound Studio.exe   a small launcher, the one program to find
+#   out/runtime/                 the window, its Qt libraries, plugins and QML modules
+#   out/cli/                     ds-studio.exe, the command-line tools
 if(WIN32)
     add_executable(ds-launcher WIN32 launcher.cpp DSStudio.rc)
     # The launcher is plain Win32: link the C runtime statically so it starts without the Visual C++ Redistributable.
-    set_target_properties(ds-launcher PROPERTIES OUTPUT_NAME "DS Studio Launcher"
+    set_target_properties(ds-launcher PROPERTIES OUTPUT_NAME "Nitro Sound Studio Launcher"
         MSVC_RUNTIME_LIBRARY "MultiThreaded")
     set(DS_STUDIO_RUNTIME_DIR runtime)
     install(TARGETS ds-studio-gui RUNTIME DESTINATION ${DS_STUDIO_RUNTIME_DIR})
-    install(PROGRAMS $<TARGET_FILE:ds-launcher> DESTINATION . RENAME "DS Studio.exe")
+    install(PROGRAMS $<TARGET_FILE:ds-launcher> DESTINATION . RENAME "Nitro Sound Studio.exe")
     install(TARGETS ds-studio RUNTIME DESTINATION cli)
     ds_studio_install_docs()
     # The window and the CLI use the dynamic MSVC runtime (Qt requires it): put its DLLs beside each, so the
@@ -92,18 +92,18 @@ if(WIN32)
     add_custom_target(package-gui
         # Clear only what the package owns: the prefix may be a folder with other things in it.
         COMMAND ${CMAKE_COMMAND} -E rm -rf "${CMAKE_INSTALL_PREFIX}/${DS_STUDIO_RUNTIME_DIR}" "${CMAKE_INSTALL_PREFIX}/cli"
-                "${CMAKE_INSTALL_PREFIX}/DS Studio.exe" "${CMAKE_INSTALL_PREFIX}/README.md"
+                "${CMAKE_INSTALL_PREFIX}/Nitro Sound Studio.exe" "${CMAKE_INSTALL_PREFIX}/README.md"
                 "${CMAKE_INSTALL_PREFIX}/LICENSE" "${CMAKE_INSTALL_PREFIX}/THIRD_PARTY_NOTICES.md"
                 "${CMAKE_INSTALL_PREFIX}/licenses"
         COMMAND ${CMAKE_COMMAND} --install "${CMAKE_BINARY_DIR}" --config $<CONFIG>
         DEPENDS ds-studio-gui ds-launcher ds-studio
-        COMMENT "Packaging DS Studio into ${CMAKE_INSTALL_PREFIX}"
+        COMMENT "Packaging Nitro Sound Studio into ${CMAKE_INSTALL_PREFIX}"
         VERBATIM)
 endif()
 
 # macOS: `cmake --build build/release --target package-gui` (or `cmake --install build/release`) puts the package in out/:
-#   out/DS Studio.app   the window, with Qt's frameworks, plugins and QML modules inside the bundle
-#   out/cli/ds-studio   the command-line tools
+#   out/Nitro Sound Studio.app   the window, with Qt's frameworks, plugins and QML modules inside the bundle
+#   out/cli/ds-studio            the command-line tools
 if(APPLE)
     install(TARGETS ds-studio-gui BUNDLE DESTINATION .)
     install(TARGETS ds-studio RUNTIME DESTINATION cli)
@@ -114,7 +114,7 @@ if(APPLE)
     install(CODE "
         set(MACDEPLOYQT \"${DS_STUDIO_MACDEPLOYQT}\")
         set(QT_QML_DIR \"${QT6_INSTALL_PREFIX}/${QT6_INSTALL_QML}\")
-        set(PKG_APP \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/DS Studio.app\")
+        set(PKG_APP \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/Nitro Sound Studio.app\")
         set(PKG_DOCS_DIR \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\")
         set(LGPL21 \"${PROJECT_SOURCE_DIR}/third_party/licenses/LGPL-2.1.txt\")
         include(\"${CMAKE_CURRENT_SOURCE_DIR}/package_mac.cmake\")")
@@ -124,7 +124,7 @@ if(APPLE)
         COMMAND ${CMAKE_COMMAND} "-DPKG_PREFIX=${CMAKE_INSTALL_PREFIX}" -P "${CMAKE_CURRENT_SOURCE_DIR}/clean_mac.cmake"
         COMMAND ${CMAKE_COMMAND} --install "${CMAKE_BINARY_DIR}" --config $<CONFIG>
         DEPENDS ds-studio-gui ds-studio
-        COMMENT "Packaging DS Studio into ${CMAKE_INSTALL_PREFIX}"
+        COMMENT "Packaging Nitro Sound Studio into ${CMAKE_INSTALL_PREFIX}"
         VERBATIM)
 endif()
 

@@ -1,4 +1,4 @@
-# Run at install time on macOS. Input: PKG_APP (the installed DS Studio.app), MACDEPLOYQT, QT_QML_DIR.
+# Run at install time on macOS. Input: PKG_APP (the installed Nitro Sound Studio.app), MACDEPLOYQT, QT_QML_DIR.
 # Studio.qml only imports QtQuick, QtQuick.Controls.Basic and QtQuick.Layouts. macdeployqt's -qmldir scan would copy
 # each imported module's whole folder, and the QtQuick folder holds every QtQuick module installed (Qt 3D, the
 # virtual keyboard, PDF, ...): thousands of files it then rewrites one by one. Copy just the modules those imports
@@ -142,7 +142,7 @@ foreach(lib ${libs})
         message(FATAL_ERROR "${n} is bundled, but ${keg} has no license file: add it to THIRD_PARTY_NOTICES.md and here")
     endif()
 endforeach()
-# And inside the bundle, so DS Studio.app carries them when it travels without the rest of the package.
+# And inside the bundle, so Nitro Sound Studio.app carries them when it travels without the rest of the package.
 file(COPY "${PKG_DOCS_DIR}/LICENSE" "${PKG_DOCS_DIR}/THIRD_PARTY_NOTICES.md" "${PKG_DOCS_DIR}/licenses"
      DESTINATION "${PKG_APP}/Contents/Resources")
 message(STATUS "Package licenses: bundled libraries' licenses are in licenses/")
@@ -196,7 +196,7 @@ foreach(b ${bins})
         endif()
     endforeach()
 endforeach()
-message(STATUS "Package audit: DS Studio.app links only itself and the system")
+message(STATUS "Package audit: Nitro Sound Studio.app links only itself and the system")
 
 execute_process(COMMAND codesign --force --deep --sign - "${PKG_APP}" RESULT_VARIABLE result)
 if(NOT result STREQUAL "0")

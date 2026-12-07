@@ -1,4 +1,4 @@
-// DS Studio's window: Studio.qml over a StudioController.
+// Nitro Sound Studio's window: Studio.qml over a StudioController.
 #include <QApplication>
 #include <QIcon>
 #include <QQmlApplicationEngine>
@@ -24,12 +24,12 @@ int main(int argc, char **argv)
     }
     qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
     QApplication app(argc, argv);
-    app.setOrganizationName("DS Studio");
-    app.setApplicationName("DS Studio");
+    app.setOrganizationName("Nitro Sound Studio");
+    app.setApplicationName("Nitro Sound Studio");
     const QIcon icon(QStringLiteral(":/icons/ds-studio.png"));
     app.setWindowIcon(icon);
     if (smoke && icon.pixmap(32, 32).isNull()) {
-        std::fputs("DS Studio icon failed to load\n", stderr);
+        std::fputs("Nitro Sound Studio icon failed to load\n", stderr);
         return 1;
     }
 
@@ -56,7 +56,7 @@ int main(int argc, char **argv)
             std::fprintf(stderr, "smoke test: %d QML warnings\n", qmlWarnings);
             return 1;
         }
-        std::puts("DS Studio smoke test passed");
+        std::puts("Nitro Sound Studio smoke test passed");
         return 0;
     }
     return app.exec();

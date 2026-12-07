@@ -2,16 +2,16 @@ import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
-// The window of DS Studio: a view of StudioController (the `studio` context property). It holds no state of its own
+// The window of Nitro Sound Studio: a view of StudioController (the `studio` context property). It holds no state of its own
 // beyond what is on screen: every control reads a property and calls a slot.
 ApplicationWindow {
     id: win
     width: 1360; height: 840
     minimumWidth: 1180; minimumHeight: 680
     visible: true
-    title: studio.hasArchive ? studio.archiveName + " — DS Studio" : "DS Studio"
+    title: studio.hasArchive ? studio.archiveName + " — Nitro Sound Studio" : "Nitro Sound Studio"
     color: theme.base
-    font.family: Qt.platform.os === "osx" ? "Helvetica Neue" : Qt.platform.os === "windows" ? "Segoe UI" : "sans-serif"
+    font.family: Qt.platform.os === "osx" ? "SF Pro" : Qt.platform.os === "windows" ? "Segoe UI" : "sans-serif"
     font.pixelSize: 13
 
     QtObject {
@@ -96,7 +96,7 @@ ApplicationWindow {
                 }
                 ColumnLayout {
                     spacing: 0
-                    Label2 { text: "DS Studio"; font.pixelSize: 15; font.weight: Font.DemiBold }
+                    Label2 { text: "Nitro Sound Studio"; font.pixelSize: 15; font.weight: Font.DemiBold }
                     Label { text: studio.hasArchive ? studio.archiveSummary : qsTr("Nitro sound data"); color: theme.muted; font.pixelSize: 11 }
                 }
                 Item { Layout.fillWidth: true }

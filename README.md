@@ -1,4 +1,4 @@
-# DS Studio
+# Nitro Sound Studio
 
 A cross-platform desktop app and command-line tool for exploring, playing and exporting Nintendo DS sound archives (`.sdat`, the Nitro Composer / NITRO-System format used by most DS and DSi games).
 
@@ -10,9 +10,9 @@ WAV exports use a loop count (1, 2, 3, 4 or 8 passes; default 2), keeping the in
 - Render to WAV, and export to MIDI (with loop markers) and SoundFont 2
 - Show real song titles from optional [song-names files](docs/SONG_NAMES.md)
 
-DS Studio ships no game data. You supply `.sdat` files you have extracted from games you own.
+Nitro Sound Studio ships no game data. You supply `.sdat` files you have extracted from games you own.
 
-> DS Studio is an independent fan project. It is not affiliated with, endorsed by, or sponsored by Nintendo. "Nintendo DS" is a trademark of Nintendo.
+> Nitro Sound Studio is an independent fan project. It is not affiliated with, endorsed by, or sponsored by Nintendo. "Nintendo DS" is a trademark of Nintendo.
 
 ## Command-line tool
 
@@ -48,7 +48,7 @@ On macOS: `brew install cmake qt ccache ninja`.
 ```sh
 scripts/build.sh            # Debug build into build/dev
 scripts/build.sh test       # build, then run all tests
-scripts/build.sh run        # build, then open DS Studio.app (macOS)
+scripts/build.sh run        # build, then open Nitro Sound Studio.app (macOS)
 scripts/build.sh release    # optimized build into build/release
 scripts/build.sh package    # release build, then fill out/ with the app and CLI (macOS)
 scripts/build.sh clean      # delete the build folder (add `release` for the release one)
@@ -71,7 +71,7 @@ cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
 cmake --build build/release --target package-gui
 ```
 
-This fills `out/` with an ad-hoc-signed `DS Studio.app` (Qt bundled inside) and `cli/ds-studio`. Packaging exists only for macOS and Windows; on Linux, build and run from the build folder.
+This fills `out/` with an ad-hoc-signed `Nitro Sound Studio.app` (Qt bundled inside) and `cli/ds-studio`. Packaging exists only for macOS and Windows; on Linux, build and run from the build folder.
 
 If CMake cannot find Qt, point it at the install: `-DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/macos`. Pass `-DDS_STUDIO_GUI=OFF` to build only the CLI.
 
@@ -93,21 +93,21 @@ Day to day, `cmake --build --preset windows-package` on its own is enough: it bu
 The package step runs `cmake --install` (clearing only what it owns in `out/` first), so the result is a self-contained folder that runs without Qt or the Visual C++ Redistributable installed:
 
 ```
-out/DS Studio.exe   small launcher: the one program to open
-out/runtime/        the window, its Qt DLLs, plugins and QML modules
-out/cli/            ds-studio.exe, the command-line tools
+out/Nitro Sound Studio.exe   small launcher: the one program to open
+out/runtime/                 the window, its Qt DLLs, plugins and QML modules
+out/cli/                     ds-studio.exe, the command-line tools
 ```
 
-Run `out/DS Studio.exe`, not anything inside `runtime/`. The install fails if a packaged binary is missing a Qt DLL it needs (this check uses `dumpbin`, available from a Developer PowerShell).
+Run `out/Nitro Sound Studio.exe`, not anything inside `runtime/`. The install fails if a packaged binary is missing a Qt DLL it needs (this check uses `dumpbin`, available from a Developer PowerShell).
 
-For a plain developer build without packaging, use `cmake --build --preset windows` and run `build/windows/src/gui/Release/DS Studio.exe`; it needs Qt's `bin` folder on `PATH`.
+For a plain developer build without packaging, use `cmake --build --preset windows` and run `build/windows/src/gui/Release/Nitro Sound Studio.exe`; it needs Qt's `bin` folder on `PATH`.
 
 ### Outputs
 
 | Output | Location |
 | --- | --- |
 | CLI | `build/<dir>/ds-studio` |
-| Window | `build/<dir>/src/gui/DS Studio.app` (macOS) |
+| Window | `build/<dir>/src/gui/Nitro Sound Studio.app` (macOS) |
 | Packaged app and CLI | `out/` (`package-gui` target) |
 
 ### Build options and tips
@@ -125,7 +125,7 @@ CTest runs native tests and Python suites against synthetic archives generated b
 
 - Open an `.sdat` and pick a sequence, effect or stream from the library to play it.
 - **Drums:** percussion is drawn on the piano keys by default. The "Drums" chip above the piano roll (shown for songs with percussion) moves it to a separate drums box at the right edge; the choice is remembered between launches.
-- **Song names:** DS Studio matches the opened archive against the bundled [song-names files](song-names/) and shows real titles when it finds one. See [docs/SONG_NAMES.md](docs/SONG_NAMES.md) to add a game.
+- **Song names:** Nitro Sound Studio matches the opened archive against the bundled [song-names files](song-names/) and shows real titles when it finds one. See [docs/SONG_NAMES.md](docs/SONG_NAMES.md) to add a game.
 
 ## Contributing
 
@@ -133,8 +133,8 @@ Issues and pull requests are welcome. Please keep game data (ROMs, `.sdat` files
 
 ## License
 
-DS Studio is licensed under the GNU General Public License v3.0; see [LICENSE](LICENSE). Bundled and adapted third-party code keeps its own license; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Nitro Sound Studio is licensed under the GNU General Public License v3.0; see [LICENSE](LICENSE). Bundled and adapted third-party code keeps its own license; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Acknowledgements
 
-DS Studio builds on the work of the DS audio community, in particular [sdatxtract](https://github.com/oreo639/sdatxtract), [miniaudio](https://miniaud.io), and the format research behind [VGMTrans](https://github.com/vgmtrans/vgmtrans), [SSEQPlayer](https://github.com/kode54/SSEQPlayer), [NCSF](https://github.com/CyberBotX/NCSF), [loveemu's sseq2mid](https://github.com/loveemu/loveemu-lab/tree/master/nds/sseq2mid), [Nitro Studio 2](https://github.com/Gota7/NitroStudio2) and [ndspy](https://github.com/RoadrunnerWMC/ndspy).
+Nitro Sound Studio builds on the work of the DS audio community, in particular [sdatxtract](https://github.com/oreo639/sdatxtract), [miniaudio](https://miniaud.io), and the format research behind [VGMTrans](https://github.com/vgmtrans/vgmtrans), [SSEQPlayer](https://github.com/kode54/SSEQPlayer), [NCSF](https://github.com/CyberBotX/NCSF), [loveemu's sseq2mid](https://github.com/loveemu/loveemu-lab/tree/master/nds/sseq2mid), [Nitro Studio 2](https://github.com/Gota7/NitroStudio2) and [ndspy](https://github.com/RoadrunnerWMC/ndspy).

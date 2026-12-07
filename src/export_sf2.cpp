@@ -318,7 +318,7 @@ SoundFontReport export_sf2(const std::filesystem::path& archive, std::uint32_t b
     text(info, "INFO");
     chunk(info, "ifil", {2, 0, 1, 0});
     info_string(info, "isng", "EMU8000");
-    info_string(info, "INAM", "DS Studio bank " + std::to_string(bank));
+    info_string(info, "INAM", "Nitro Sound Studio bank " + std::to_string(bank));
 
     Bytes pdta;
     text(pdta, "pdta");

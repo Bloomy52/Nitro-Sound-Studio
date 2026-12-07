@@ -42,6 +42,6 @@ cmake --build "$dir" -j "$jobs" ${targets[@]+"${targets[@]}"}
 
 case "$action" in
   test) ctest --test-dir "$dir" --output-on-failure -j "$jobs" ;;
-  run)  open "$dir/src/gui/DS Studio.app" ;;
+  run)  open "$dir/src/gui/Nitro Sound Studio.app" ;;
 esac
 if command -v ccache >/dev/null 2>&1; then ccache -s | grep -iE "hit rate" | head -2 || true; fi
