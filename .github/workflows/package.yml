@@ -118,7 +118,17 @@ jobs:
           previous=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName // empty')
           cp .github/first-release-notes.md notes.md
           if [ -n "$previous" ]; then
-            { echo "## Changes"; echo; git log --no-merges --format='- %s (%h)' "$previous..$GITHUB_SHA"; } > notes.md
+            # Grouped by the first word of the subject: "Add"/"feat:" or "Fix"/"fix:". The rest go under Other changes.
+            git log --no-merges --format='- %s (%h)' "$previous..$GITHUB_SHA" | awk '
+              { subject = tolower(substr($0, 3)) }
+              subject ~ /^(add|adds|added|feat|feature)([^a-z]|$)/ { features = features $0 "\n"; next }
+              subject ~ /^(fix|fixes|fixed|bugfix)([^a-z]|$)/ { fixes = fixes $0 "\n"; next }
+              { other = other $0 "\n" }
+              END {
+                if (features != "") printf "## Features\n\n%s\n", features
+                if (fixes != "") printf "## Fixes\n\n%s\n", fixes
+                if (other != "") printf "## Other changes\n\n%s\n", other
+              }' > notes.md
             printf '\n**Full changelog:** %s/%s/compare/%s...%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$previous" "$GITHUB_REF_NAME" >> notes.md
           fi
       # GitHub adds the source archives itself.
