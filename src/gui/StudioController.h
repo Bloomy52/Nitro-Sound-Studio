@@ -71,7 +71,7 @@ class StudioController : public QObject
     // Exports
     Q_PROPERTY(bool exportBusy READ exportBusy NOTIFY changed)
     Q_PROPERTY(QString lastExport READ lastExport NOTIFY changed)
-    Q_PROPERTY(int wavSeconds READ wavSeconds NOTIFY changed)  // longest WAV of a sequence, in seconds
+    Q_PROPERTY(int wavLoops READ wavLoops NOTIFY changed)  // complete loop passes in a sequence WAV
     Q_PROPERTY(bool loopMarkers READ loopMarkers NOTIFY changed)  // Duke Nukem CC 116/117 markers in MIDI
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(QString status READ status NOTIFY changed)
@@ -139,7 +139,7 @@ public:
     QString backend() const { return m_backend; }
     bool exportBusy() const { return m_exportThread.joinable(); }
     QString lastExport() const { return m_lastExport; }
-    int wavSeconds() const { return m_wavSeconds; }
+    int wavLoops() const { return m_wavLoops; }
     bool loopMarkers() const { return m_loopMarkers; }
     QString error() const { return m_error; }
     QString status() const { return m_status; }
@@ -176,7 +176,7 @@ public Q_SLOTS:
     void setVolume(int percent);
     void setRepeat(bool on);
     void setDrumsOnPiano(bool on);
-    void setWavSeconds(int seconds);
+    void setWavLoops(int loops);
     void setLoopMarkers(bool on);
     // Each export asks for a file first; the To variant takes it. Existing files are replaced only with overwrite.
     void exportWav();
@@ -245,7 +245,7 @@ private:
 
     std::unique_ptr<ds_studio::Playback> m_playback;
     double m_position = 0, m_duration = 0, m_levelLeft = 0, m_levelRight = 0;
-    int m_volume = 80, m_wavSeconds = 120;
+    int m_volume = 80, m_wavLoops = 2;
     bool m_repeat = false, m_loopMarkers = true, m_drumsOnPiano = true, m_rollHasDrums = false;
 
     QString m_rollState = QStringLiteral("none"), m_rollKey, m_wantedKey;

@@ -148,6 +148,57 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(riff[0], b"RIFF")
         self.assertNotIn(b"smpl", dict(riff_chunks(riff[1][4:])))
 
+    def test_wav_loop_count_and_embedded_points(self):
+        # Four intro ticks, followed by a twelve-tick loop at 96 ticks/second.
+        commands = bytes([0x80, 4, 60, 127, 12, 0x94, 2, 0, 0])
+        for loops in (1, 2, 3):
+            with self.subTest(loops=loops):
+                wave = self.invoke("render", commands, f"loops-{loops}.wav",
+                                   "--rate", "8000", "--loops", str(loops))
+                riff, = riff_chunks(wave)
+                chunks = dict(riff_chunks(riff[1][4:]))
+                start, end = struct.unpack_from("<II", chunks[b"smpl"], 44)
+                self.assertGreater(start, 0)
+                self.assertEqual(len(chunks[b"data"]) // 4,
+                                 start + (end + 1 - start) * loops)
+                self.assertEqual(struct.unpack_from("<I", chunks[b"smpl"], 28)[0], 1)
+
+    def test_wav_loop_count_preserves_finite_ending(self):
+        commands = bytes([60, 127, 12, 0xff])
+        one = self.invoke("render", commands, "one.wav", "--loops", "1")
+        three = self.invoke("render", commands, "three.wav", "--loops", "3")
+        self.assertEqual(one, three)
+
+    def test_wav_loop_count_preserves_conditional_exit(self):
+        # var0 counts passes; the fifth jumps past the unconditional back edge to the last note.
+        commands = bytes([0xb0, 0, 0, 0, 60, 127, 48, 0xb1, 0, 1, 0, 0xb9, 0, 5, 0,
+                          0xa2, 0x94, 24, 0, 0, 0x94, 4, 0, 0, 62, 127, 12, 0xff])
+        counted = self.invoke("render", commands, "loops.wav", "--rate", "8000", "--loops", "1")
+        timed = self.invoke("render", commands, "timed.wav", "--rate", "8000", "--max-seconds", "60")
+        self.assertEqual(counted, timed)
+        riff, = riff_chunks(counted)
+        self.assertNotIn(b"smpl", dict(riff_chunks(riff[1][4:])))
+        events = read_midi(self.invoke("export-midi", commands, "exit.mid"))
+        self.assertEqual([e[3][0] for e in events if e[2] & 0xf0 == 0x90], [60] * 5 + [62])
+
+    def test_wav_unreachable_conditional_exit_keeps_loop(self):
+        # Nothing in the sequence changes var0, so the exit cannot fire and the loop is endless.
+        commands = bytes([60, 127, 12, 0xb8, 0, 1, 0, 0xa2, 0xff, 0x94, 0, 0, 0])
+        riff, = riff_chunks(self.invoke("render", commands, "waiting.wav", "--rate", "8000"))
+        self.assertIn(b"smpl", dict(riff_chunks(riff[1][4:])))
+
+    def test_wav_reports_which_limit_ended_rendering(self):
+        commands = bytes([60, 127, 12, 0x94, 0, 0, 0])
+        self.source.write_bytes(archive(commands))
+        for loops, reason in (("2", b"loop count reached"), ("100", b"duration limit reached")):
+            with self.subTest(loops=loops):
+                result = subprocess.run(
+                    [str(CLI), "render", str(self.source), "0", str(self.directory / f"{loops}.wav"),
+                     "--rate", "8000", "--loops", loops, "--max-seconds", "1"],
+                    capture_output=True, timeout=15)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(reason, result.stderr)
+
     def test_soundfont_links_samples_and_drum_preset(self):
         commands = bytes([0x81, 2, 60, 127, 12, 61, 127, 12, 0xff])
         result = self.invoke("export-sf2", commands, "bank.sf2", drum=True)

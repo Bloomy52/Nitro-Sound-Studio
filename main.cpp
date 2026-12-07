@@ -55,7 +55,9 @@ void report_unsupported(const ds_studio::PlaybackReport& report) {
 template <typename Char>
 int render(int argc, Char* argv[]) {
     unsigned rate = 32768;
-    unsigned max_seconds = 60;
+    unsigned max_seconds = 3600;
+    unsigned loops = 2;
+    bool explicit_loops = false;
     std::optional<std::uint32_t> effect;
     for (int i = 5; i < argc; i += 2) {
         if (i + 1 == argc) {
@@ -66,6 +68,11 @@ int render(int argc, Char* argv[]) {
             rate = read_number(argv[i + 1]);
         } else if (option == "--max-seconds") {
             max_seconds = read_number(argv[i + 1]);
+            if (!explicit_loops) loops = 0;
+        } else if (option == "--loops") {
+            loops = read_number(argv[i + 1]);
+            if (loops == 0 || loops > 100) throw std::invalid_argument("Loop count must be between 1 and 100");
+            explicit_loops = true;
         } else if (option == "--effect") {
             effect = read_number(argv[i + 1]);
         } else {
@@ -74,7 +81,7 @@ int render(int argc, Char* argv[]) {
     }
 
     const auto report = ds_studio::render_wav(argv[2], read_number(argv[3]), effect, argv[4],
-                                              rate, max_seconds);
+                                              rate, max_seconds, loops);
     report_unsupported(report);
     if (report.missing_notes) std::cerr << "Notes with missing or unsupported instruments: " << report.missing_notes << '\n';
     if (report.rejected_notes) std::cerr << "Notes rejected by voice priority: " << report.rejected_notes << '\n';
@@ -88,7 +95,8 @@ int render(int argc, Char* argv[]) {
         return 1;
     }
     std::cerr << "Rendered " << report.frames << " stereo frames at " << rate << " Hz ("
-              << (report.state == PlaybackState::finished ? "sequence ended" : "duration limit reached")
+              << (report.state == PlaybackState::finished ? "sequence ended" :
+                  report.loop_count_reached ? "loop count reached" : "duration limit reached")
               << ")\n";
     if (report.loop) {
         std::cerr << "Observed root-track repeat at frames " << report.loop->first_frame << " and "
@@ -237,7 +245,7 @@ int run(int argc, Char* argv[]) {
         }
         std::cerr << "Usage: ds-studio inspect <file.sdat> --json\n"
                      "       ds-studio render <file.sdat> <INFO index> <new.wav>"
-                     " [--effect <SSAR entry>] [--rate <Hz>] [--max-seconds <seconds>]\n"
+                     " [--effect <SSAR entry>] [--rate <Hz>] [--loops <count>] [--max-seconds <seconds>]\n"
                      "       ds-studio export-midi <file.sdat> <INFO index> <new.mid>"
                      " [--effect <SSAR entry>] [--max-ticks <ticks>] [--no-loop-markers]\n"
                      "       ds-studio export-sf2 <file.sdat> <SBNK INFO index> <new.sf2>\n"
