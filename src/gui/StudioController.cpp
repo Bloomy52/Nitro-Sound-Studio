@@ -952,7 +952,7 @@ bool StudioController::beginExport(Export what, const QString &file, bool overwr
                         throw std::runtime_error(std::string(playback_state_name(report.state)) + " at track "
                                                  + std::to_string(report.stop_track));
                     message = QObject::tr("Saved %1 s of audio").arg(double(report.frames) / wavRate, 0, 'f', 1);
-                    if (report.state == PlaybackState::playing && !report.export_loop) message += QObject::tr(" (safety limit reached)");
+                    if (report.state == PlaybackState::playing && !report.loop_count_reached) message += QObject::tr(" (safety limit reached)");
                     if (report.export_loop) message += QObject::tr(", with loop points");
                 }
             } else if (what == Export::midi) {

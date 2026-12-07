@@ -48,6 +48,7 @@ struct PlaybackReport {
     std::uint64_t zero_length_notes = 0;
     std::optional<LoopObservation> loop;
     std::optional<ExportLoop> export_loop;
+    bool loop_count_reached = false;  // Set by render_wav when every requested pass was written.
 };
 
 class SequencePlayer {

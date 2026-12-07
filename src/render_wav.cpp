@@ -104,6 +104,11 @@ PlaybackReport render_wav(const std::filesystem::path& archive, std::uint32_t in
 
     auto report = player.report();
     report.frames = std::min(report.frames, frame_limit);
+    if (loops && report.export_loop) {
+        const auto& loop = *report.export_loop;
+        report.loop_count_reached =
+            report.frames >= loop.first_frame + (loop.repeat_frame - loop.first_frame) * loops;
+    }
     if (report.state == PlaybackState::finished || report.state == PlaybackState::playing) {
         const auto& loop = report.export_loop;
         const bool has_loop = loop && loop->first_frame < loop->repeat_frame

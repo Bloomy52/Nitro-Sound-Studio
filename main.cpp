@@ -96,7 +96,7 @@ int render(int argc, Char* argv[]) {
     }
     std::cerr << "Rendered " << report.frames << " stereo frames at " << rate << " Hz ("
               << (report.state == PlaybackState::finished ? "sequence ended" :
-                  loops && report.export_loop ? "loop count reached" : "duration limit reached")
+                  report.loop_count_reached ? "loop count reached" : "duration limit reached")
               << ")\n";
     if (report.loop) {
         std::cerr << "Observed root-track repeat at frames " << report.loop->first_frame << " and "

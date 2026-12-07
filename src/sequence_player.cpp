@@ -210,6 +210,9 @@ struct SequencePlayer::Impl {
     std::array<std::optional<ExportLoop>, track_count> repeats{};
     bool ambiguous_repeat = false;
     bool conditional_flow = false;
+    // Ticks of the latest conditional exit not taken by each track, and of the latest variable change.
+    std::array<std::optional<std::uint64_t>, track_count> skipped_exits{};
+    std::optional<std::uint64_t> variable_change_tick;
     std::optional<std::uint64_t> first_repeat_tick;
     std::vector<detail::SequenceEvent>* trace = nullptr;
 
@@ -397,6 +400,11 @@ struct SequencePlayer::Impl {
         }
         const auto* previous = visits.find(id, target);
         if (!previous || previous->generation != generations[id] || previous->tick >= status.ticks) return;
+        // A pass that skipped an exit and changed a variable may take that exit later.
+        if (skipped_exits[id] >= previous->tick && variable_change_tick >= previous->tick) {
+            ambiguous_repeat = true;
+            return;
+        }
         if (!first_repeat_tick) first_repeat_tick = status.ticks;
         if (!exportable) {
             ambiguous_repeat = true;
@@ -500,6 +508,12 @@ struct SequencePlayer::Impl {
         return false;
     }
 
+    void set_variable(unsigned index, int value) noexcept {
+        const auto stored = static_cast<std::int16_t>(static_cast<std::uint16_t>(value));
+        if (variables[index] != stored) variable_change_tick = status.ticks;
+        variables[index] = stored;
+    }
+
     // Variable arithmetic, comparisons and seeded random.
     bool variable_command(unsigned id, unsigned opcode, std::size_t address) noexcept {
         auto& track = tracks[id];
@@ -516,8 +530,7 @@ struct SequencePlayer::Impl {
         const int value = raw < 0x8000 ? static_cast<int>(raw) : static_cast<int>(raw) - 0x10000;
         const int current = variables[index];
         if (opcode == 0xb6) {
-            variables[index] = static_cast<std::int16_t>(value < 0 ? random_between(value, 0)
-                                                                   : random_between(0, value));
+            set_variable(index, value < 0 ? random_between(value, 0) : random_between(0, value));
             return true;
         }
         int result = current;
@@ -538,7 +551,7 @@ struct SequencePlayer::Impl {
         case 0xbd: condition[id] = current != value; return true;
         default: break;
         }
-        variables[index] = static_cast<std::int16_t>(static_cast<std::uint16_t>(result));
+        set_variable(index, result);
         return true;
     }
 
@@ -638,7 +651,17 @@ struct SequencePlayer::Impl {
                 stop(PlaybackState::unsupported_opcode, id, address);
                 return true;
             }
-            if (!condition[id]) return skip_command(track, next);
+            if (!condition[id]) {
+                unsigned skipped = next;
+                // Look through a random or variable prefix to the command it wraps.
+                if ((next == 0xa0 || next == 0xa1) && track.pc < input.commands.size()) {
+                    skipped = input.commands[track.pc];
+                }
+                if (skipped == 0x94 || skipped == 0x95 || skipped == 0xfc || skipped == 0xfd || skipped == 0xff) {
+                    skipped_exits[id] = status.ticks;
+                }
+                return skip_command(track, next);
+            }
             // A state-dependent jump cannot be reported as one fixed loop.
             if (next == 0x94 || next == 0x95 || next == 0xd4 || next == 0xfc || next == 0xfd) {
                 ambiguous_repeat = true;
