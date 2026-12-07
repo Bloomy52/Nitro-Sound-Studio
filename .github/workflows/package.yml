@@ -1,7 +1,7 @@
 name: Package
 
 # Builds, tests and packages the window and CLI for macOS and Windows.
-# Run it by hand for downloadable builds, or push a v* tag to also create a draft release.
+# Run it by hand for downloadable builds, or push a v* tag to also publish a release.
 on:
   push:
     tags: ["v*"]
@@ -42,12 +42,13 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install qt
 
-      # Qt's official MSVC build; keep the version in step with CMakePresets.json.
+      # Qt's official MSVC build. Older than the one in CMakePresets.json on purpose: aqtinstall 3.3.0, which the
+      # action uses, cannot find 6.11 or 6.12 in Qt's repository.
       - name: Install Qt (Windows)
         if: runner.os == 'Windows'
         uses: jurplel/install-qt-action@v4
         with:
-          version: "6.12.0"
+          version: "6.10.3"
           arch: win64_msvc2022_64
           cache: true
 
@@ -94,19 +95,34 @@ jobs:
           compression-level: 0
 
   release:
-    name: Draft release
+    name: Release
     if: github.ref_type == 'tag'
     needs: package
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      # The whole history, for the changelog.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
-      # A draft, so nothing is public until it is reviewed. GitHub adds the source archives itself.
-      - name: Create the release
+      # Every commit since the previous published release. The first release has no changelog.
+      - name: Write the changelog
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/*.zip --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes
+        run: |
+          previous=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName // empty')
+          : > notes.md
+          if [ -n "$previous" ]; then
+            { echo "## Changes"; echo; git log --no-merges --format='- %s (%h)' "$previous..$GITHUB_SHA"; } > notes.md
+            printf '\n**Full changelog:** %s/%s/compare/%s...%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$previous" "$GITHUB_REF_NAME" >> notes.md
+          fi
+      # GitHub adds the source archives itself.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.zip --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md
