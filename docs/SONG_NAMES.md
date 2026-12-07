@@ -64,7 +64,7 @@ An entry with an empty `name` is a spot not filled in yet and is ignored silentl
 
 ## Where files live
 
-`song-names/*.json` in the source tree, compiled into the app as the Qt resource `:/song-names` (see `src/gui/CMakeLists.txt`). To add a game, drop a file there and rebuild; CMake notices the new file by itself, so no list needs editing. There is no per-user folder: a name file is part of the build. Titles are not readable from the game files, so only checked names belong in a file, and none are shipped yet.
+`song-names/*.json` in the source tree, compiled into the app as the Qt resource `:/song-names` (see `src/gui/CMakeLists.txt`). To add a game, drop a file there and rebuild; CMake notices the new file by itself, so no list needs editing. There is no per-user folder: a name file is part of the build. Titles are not readable from the game files, so only checked names belong in a file (for example, `song-names/mkds.json` for Mario Kart DS).
 
 ## Code
 

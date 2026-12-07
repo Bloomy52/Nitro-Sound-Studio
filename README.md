@@ -19,7 +19,7 @@ Nitro Sound Studio ships no game data. You supply `.sdat` files you have extract
 ```text
 ntrsnd-studio inspect       <file.sdat> --json
 ntrsnd-studio play          <file.sdat> <INFO index> [--stream] [--effect <SSAR entry>] [--seconds <s>] [--repeat]
-ntrsnd-studio render        <file.sdat> <INFO index> <new.wav> [--effect <SSAR entry>] [--rate <Hz>] [--max-seconds <s>]
+ntrsnd-studio render        <file.sdat> <INFO index> <new.wav> [--effect <SSAR entry>] [--rate <Hz>] [--loops <count>] [--max-seconds <s>]
 ntrsnd-studio render-stream <file.sdat> <STRM INFO index> <new.wav>
 ntrsnd-studio export-midi   <file.sdat> <INFO index> <new.mid> [--effect <SSAR entry>] [--max-ticks <ticks>] [--no-loop-markers]
 ntrsnd-studio export-sf2    <file.sdat> <SBNK INFO index> <new.sf2>

@@ -44,7 +44,6 @@ macdeployqt copies the libraries the Homebrew build of Qt links against into `Ni
 | Graphite2 | MIT, MPL-2.0, LGPL-2.1-or-later or GPL-2.0-or-later |
 | HarfBuzz | MIT |
 | ICU (icu4c) | Unicode-3.0 |
-| libjpeg-turbo | IJG, Zlib and BSD-3-Clause. This software is based in part on the work of the Independent JPEG Group. |
 | libb2 (BLAKE2) | CC0-1.0 |
 | libpng | libpng-2.0 |
 | MD4C | MIT |
