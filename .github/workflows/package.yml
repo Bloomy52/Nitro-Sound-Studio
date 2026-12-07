@@ -110,13 +110,13 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      # Every commit since the previous published release. The first release has no changelog.
+      # Every commit since the previous published release. The first release has hand-written notes instead.
       - name: Write the changelog
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           previous=$(gh release list --exclude-drafts --exclude-pre-releases --limit 1 --json tagName -q '.[0].tagName // empty')
-          : > notes.md
+          cp .github/first-release-notes.md notes.md
           if [ -n "$previous" ]; then
             { echo "## Changes"; echo; git log --no-merges --format='- %s (%h)' "$previous..$GITHUB_SHA"; } > notes.md
             printf '\n**Full changelog:** %s/%s/compare/%s...%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$previous" "$GITHUB_REF_NAME" >> notes.md
