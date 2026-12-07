@@ -1,0 +1,112 @@
+name: Package
+
+# Builds, tests and packages the window and CLI for macOS and Windows.
+# Run it by hand for downloadable builds, or push a v* tag to also create a draft release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    # The last two let the job sign and store the build attestation.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            runner: macos-15
+            platform: macos-arm64
+            configure: -DCMAKE_BUILD_TYPE=Release
+          - name: Windows x64
+            runner: windows-2022
+            platform: windows-x64
+            configure: -G "Visual Studio 17 2022" -A x64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      # Homebrew's Qt on purpose: package_mac.cmake takes the bundled libraries' licenses from the Homebrew kegs.
+      - name: Install Qt (macOS)
+        if: runner.os == 'macOS'
+        run: brew install qt
+
+      # Qt's official MSVC build; keep the version in step with CMakePresets.json.
+      - name: Install Qt (Windows)
+        if: runner.os == 'Windows'
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.12.0"
+          arch: win64_msvc2022_64
+          cache: true
+
+      - name: Name the package
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; else version="${GITHUB_SHA::7}"; fi
+          echo "PACKAGE=Nitro-Sound-Studio-$version-${{ matrix.platform }}" >> "$GITHUB_ENV"
+
+      # The install prefix is the folder that gets zipped.
+      - name: Configure
+        run: >-
+          cmake -S . -B build -DBUILD_TESTING=ON -DDS_STUDIO_GUI=ON
+          -DCMAKE_INSTALL_PREFIX="$PWD/$PACKAGE" ${{ matrix.configure }}
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package
+        run: cmake --build build --config Release --target package-gui
+
+      # Zipped here because upload-artifact drops the symlinks and executable bits an .app needs.
+      - name: Zip (macOS)
+        if: runner.os == 'macOS'
+        run: ditto -c -k --keepParent "$PACKAGE" "$PACKAGE.zip"
+
+      - name: Zip (Windows)
+        if: runner.os == 'Windows'
+        run: 7z a "$PACKAGE.zip" "$PACKAGE"
+
+      # Signed provenance for the zip: `gh attestation verify` ties it to this repository, workflow and commit.
+      - name: Attest
+        uses: actions/attest@v4
+        with:
+          subject-path: ${{ env.PACKAGE }}.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.PACKAGE }}
+          path: ${{ env.PACKAGE }}.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  release:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      # A draft, so nothing is public until it is reviewed. GitHub adds the source archives itself.
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/*.zip --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes
