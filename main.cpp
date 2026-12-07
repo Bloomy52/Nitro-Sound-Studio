@@ -243,15 +243,15 @@ int run(int argc, Char* argv[]) {
                 return 0;
             }
         }
-        std::cerr << "Usage: ds-studio inspect <file.sdat> --json\n"
-                     "       ds-studio render <file.sdat> <INFO index> <new.wav>"
+        std::cerr << "Usage: ntrsnd-studio inspect <file.sdat> --json\n"
+                     "       ntrsnd-studio render <file.sdat> <INFO index> <new.wav>"
                      " [--effect <SSAR entry>] [--rate <Hz>] [--loops <count>] [--max-seconds <seconds>]\n"
-                     "       ds-studio export-midi <file.sdat> <INFO index> <new.mid>"
+                     "       ntrsnd-studio export-midi <file.sdat> <INFO index> <new.mid>"
                      " [--effect <SSAR entry>] [--max-ticks <ticks>] [--no-loop-markers]\n"
-                     "       ds-studio export-sf2 <file.sdat> <SBNK INFO index> <new.sf2>\n"
-                     "       ds-studio render-stream <file.sdat> <STRM INFO index> <new.wav>\n"
-                     "       ds-studio roll <file.sdat> <INFO index> [--effect <SSAR entry>]\n"
-                     "       ds-studio play <file.sdat> <INFO index> [--stream] [--effect <SSAR entry>]"
+                     "       ntrsnd-studio export-sf2 <file.sdat> <SBNK INFO index> <new.sf2>\n"
+                     "       ntrsnd-studio render-stream <file.sdat> <STRM INFO index> <new.wav>\n"
+                     "       ntrsnd-studio roll <file.sdat> <INFO index> [--effect <SSAR entry>]\n"
+                     "       ntrsnd-studio play <file.sdat> <INFO index> [--stream] [--effect <SSAR entry>]"
                      " [--seconds <seconds>] [--repeat] [--null-device]\n";
         return 2;
     } catch (const ds_studio::CatalogError& error) {

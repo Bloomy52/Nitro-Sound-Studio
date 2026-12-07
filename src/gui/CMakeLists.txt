@@ -59,7 +59,7 @@ endfunction()
 # puts the whole package in out/, laid out so the folder people open is tidy:
 #   out/Nitro Sound Studio.exe   a small launcher, the one program to find
 #   out/runtime/                 the window, its Qt libraries, plugins and QML modules
-#   out/cli/                     ds-studio.exe, the command-line tools
+#   out/cli/                     ntrsnd-studio.exe, the command-line tools
 if(WIN32)
     add_executable(ds-launcher WIN32 launcher.cpp DSStudio.rc)
     # The launcher is plain Win32: link the C runtime statically so it starts without the Visual C++ Redistributable.
@@ -103,7 +103,7 @@ endif()
 
 # macOS: `cmake --build build/release --target package-gui` (or `cmake --install build/release`) puts the package in out/:
 #   out/Nitro Sound Studio.app   the window, with Qt's frameworks, plugins and QML modules inside the bundle
-#   out/cli/ds-studio            the command-line tools
+#   out/cli/ntrsnd-studio        the command-line tools
 if(APPLE)
     install(TARGETS ds-studio-gui BUNDLE DESTINATION .)
     install(TARGETS ds-studio RUNTIME DESTINATION cli)

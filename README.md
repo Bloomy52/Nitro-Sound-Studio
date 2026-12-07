@@ -17,13 +17,13 @@ Nitro Sound Studio ships no game data. You supply `.sdat` files you have extract
 ## Command-line tool
 
 ```text
-ds-studio inspect       <file.sdat> --json
-ds-studio play          <file.sdat> <INFO index> [--stream] [--effect <SSAR entry>] [--seconds <s>] [--repeat]
-ds-studio render        <file.sdat> <INFO index> <new.wav> [--effect <SSAR entry>] [--rate <Hz>] [--max-seconds <s>]
-ds-studio render-stream <file.sdat> <STRM INFO index> <new.wav>
-ds-studio export-midi   <file.sdat> <INFO index> <new.mid> [--effect <SSAR entry>] [--max-ticks <ticks>] [--no-loop-markers]
-ds-studio export-sf2    <file.sdat> <SBNK INFO index> <new.sf2>
-ds-studio roll          <file.sdat> <INFO index> [--effect <SSAR entry>]
+ntrsnd-studio inspect       <file.sdat> --json
+ntrsnd-studio play          <file.sdat> <INFO index> [--stream] [--effect <SSAR entry>] [--seconds <s>] [--repeat]
+ntrsnd-studio render        <file.sdat> <INFO index> <new.wav> [--effect <SSAR entry>] [--rate <Hz>] [--max-seconds <s>]
+ntrsnd-studio render-stream <file.sdat> <STRM INFO index> <new.wav>
+ntrsnd-studio export-midi   <file.sdat> <INFO index> <new.mid> [--effect <SSAR entry>] [--max-ticks <ticks>] [--no-loop-markers]
+ntrsnd-studio export-sf2    <file.sdat> <SBNK INFO index> <new.sf2>
+ntrsnd-studio roll          <file.sdat> <INFO index> [--effect <SSAR entry>]
 ```
 
 MIDI exports mark the loop with CC 116 (loop start) and CC 117 (loop end) by default, a convention many MIDI players and tools understand.
@@ -37,7 +37,7 @@ Requirements:
 | C++17 compiler | everything | Apple Clang (Xcode command line tools), GCC or Clang on Linux, MSVC 2022+ on Windows |
 | CMake 3.20+ | everything | |
 | Python 3.8+ | tests | The test suites drive the CLI and the window fixture |
-| Qt 6.5+ (Core, Gui, Widgets, Qml, Quick, Test) | the window | Optional: without it only the `ds-studio` CLI is built |
+| Qt 6.5+ (Core, Gui, Widgets, Qml, Quick, Test) | the window | Optional: without it only the `ntrsnd-studio` CLI is built |
 | ccache | faster rebuilds | Optional, picked up automatically |
 | Ninja | faster builds | Optional, used by `scripts/build.sh` when installed |
 
@@ -71,7 +71,7 @@ cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release
 cmake --build build/release --target package-gui
 ```
 
-This fills `out/` with an ad-hoc-signed `Nitro Sound Studio.app` (Qt bundled inside) and `cli/ds-studio`. Packaging exists only for macOS and Windows; on Linux, build and run from the build folder.
+This fills `out/` with an ad-hoc-signed `Nitro Sound Studio.app` (Qt bundled inside) and `cli/ntrsnd-studio`. Packaging exists only for macOS and Windows; on Linux, build and run from the build folder.
 
 If CMake cannot find Qt, point it at the install: `-DCMAKE_PREFIX_PATH=/path/to/Qt/6.x/macos`. Pass `-DDS_STUDIO_GUI=OFF` to build only the CLI.
 
@@ -95,7 +95,7 @@ The package step runs `cmake --install` (clearing only what it owns in `out/` fi
 ```
 out/Nitro Sound Studio.exe   small launcher: the one program to open
 out/runtime/                 the window, its Qt DLLs, plugins and QML modules
-out/cli/                     ds-studio.exe, the command-line tools
+out/cli/                     ntrsnd-studio.exe, the command-line tools
 ```
 
 Run `out/Nitro Sound Studio.exe`, not anything inside `runtime/`. The install fails if a packaged binary is missing a Qt DLL it needs (this check uses `dumpbin`, available from a Developer PowerShell).
@@ -106,7 +106,7 @@ For a plain developer build without packaging, use `cmake --build --preset windo
 
 | Output | Location |
 | --- | --- |
-| CLI | `build/<dir>/ds-studio` |
+| CLI | `build/<dir>/ntrsnd-studio` |
 | Window | `build/<dir>/src/gui/Nitro Sound Studio.app` (macOS) |
 | Packaged app and CLI | `out/` (`package-gui` target) |
 

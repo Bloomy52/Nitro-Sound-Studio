@@ -71,6 +71,7 @@ target_link_libraries(ds_studio_export PUBLIC ds_studio_core)
 ds_studio_configure(ds_studio_export)
 
 add_executable(ds-studio main.cpp src/catalog_json.cpp)
+set_target_properties(ds-studio PROPERTIES OUTPUT_NAME ntrsnd-studio)
 target_link_libraries(ds-studio PRIVATE ds_studio_export ds_studio_playback)
 ds_studio_configure(ds-studio)
 
