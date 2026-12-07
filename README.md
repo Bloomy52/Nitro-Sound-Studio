@@ -12,7 +12,17 @@ WAV exports use a loop count (1, 2, 3, 4 or 8 passes; default 2), keeping the in
 
 Nitro Sound Studio ships no game data. You supply `.sdat` files you have extracted from games you own.
 
-> Nitro Sound Studio is an independent fan project. It is not affiliated with, endorsed by, or sponsored by Nintendo. "Nintendo DS" is a trademark of Nintendo.
+## Verifying a download
+
+Packages built by GitHub Actions carry a signed [build attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations). With the [GitHub CLI](https://cli.github.com), check that a downloaded zip was built by this repository's packaging workflow and has not changed since:
+
+```sh
+gh attestation verify <downloaded.zip> --repo Bloomy52/Nitro-Sound-Studio \
+  --signer-workflow Bloomy52/Nitro-Sound-Studio/.github/workflows/package.yml
+```
+
+> [!WARNING]
+> macOS builds are not notarized by Apple, so macOS will block the app the first time. Try to open it, then go to System Settings > Privacy & Security, scroll down and click "Open Anyway".
 
 ## Command-line tool
 
@@ -138,3 +148,5 @@ Nitro Sound Studio is licensed under the GNU General Public License v3.0; see [L
 ## Acknowledgements
 
 Nitro Sound Studio builds on the work of the DS audio community, in particular [sdatxtract](https://github.com/oreo639/sdatxtract), [miniaudio](https://miniaud.io), and the format research behind [VGMTrans](https://github.com/vgmtrans/vgmtrans), [SSEQPlayer](https://github.com/kode54/SSEQPlayer), [NCSF](https://github.com/CyberBotX/NCSF), [loveemu's sseq2mid](https://github.com/loveemu/loveemu-lab/tree/master/nds/sseq2mid), [Nitro Studio 2](https://github.com/Gota7/NitroStudio2) and [ndspy](https://github.com/RoadrunnerWMC/ndspy).
+
+Nitro Sound Studio is an independent project. It is not affiliated with, endorsed by, or sponsored by Nintendo. "Nintendo DS" is a trademark of Nintendo.
