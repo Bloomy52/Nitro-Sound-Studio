@@ -6,7 +6,7 @@ Nitro Sound Studio is licensed under the GNU General Public License v3.0 (`LICEN
 
 As section 6(d) of the GPL-3.0 allows, the Corresponding Source of each package is offered from the same place as the package:
 
-- **Nitro Sound Studio:** <https://github.com/Bloomy52/DS-Studio>. Each release is tagged, and its release page has the source archive next to the packages.
+- **Nitro Sound Studio:** <https://github.com/Bloomy52/Nitro-Sound-Studio>. Each release is tagged, and its release page has the source archive next to the packages.
 - **Qt and the other bundled libraries:** from the upstream locations linked below, for the versions the package was built with.
 
 Nitro Sound Studio includes, adapts or bundles the following third-party code. Each component keeps its own license. In a packaged build, the license texts are in the `licenses/` folder next to this file (on macOS, also inside `Nitro Sound Studio.app/Contents/Resources/`).
@@ -17,6 +17,7 @@ Nitro Sound Studio includes, adapts or bundles the following third-party code. E
 | --- | --- | --- | --- |
 | [miniaudio](https://miniaud.io) v0.11.26 | `third_party/miniaudio/` (header and license unchanged) | Public domain (Unlicense) or MIT-0, at your choice; see [`third_party/miniaudio/LICENSE`](third_party/miniaudio/LICENSE) (`licenses/miniaudio-LICENSE.txt` in packages) | Live audio output (`src/playback.cpp`, `src/miniaudio_impl.cpp`) |
 | [sdatxtract](https://github.com/oreo639/sdatxtract) by Oreo639 | INFO record layouts and INFO/FAT table walks adapted in `src/sdat_catalog.cpp` | MIT; see [`src/sdatxtract-LICENSE.md`](src/sdatxtract-LICENSE.md) (`licenses/sdatxtract-LICENSE.md` in packages) | Reading the SDAT catalog |
+| [FSS](https://github.com/fincs/FSS) by fincs, also used in [SSEQPlayer](https://github.com/kode54/SSEQPlayer) | Envelope fall-rate curve in `src/driver_curves.h` matches theirs | [WTFPL](https://github.com/fincs/FSS/blob/master/COPYING) | Decay and release timing |
 
 ## Qt
 
