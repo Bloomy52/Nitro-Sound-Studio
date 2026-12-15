@@ -26,6 +26,11 @@ set_target_properties(ds-studio-gui PROPERTIES
 qt_add_resources(ds-studio-gui app_icon PREFIX "/icons" BASE "${CMAKE_CURRENT_SOURCE_DIR}/icons"
                  FILES icons/ds-studio.png)
 if(APPLE)
+    enable_language(OBJCXX)
+    target_sources(ds-studio-gui PRIVATE MacMediaControls.mm)
+    set_target_properties(ds-studio-gui PROPERTIES OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED ON)
+    set_source_files_properties(MacMediaControls.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(ds-studio-gui PRIVATE "-framework MediaPlayer")
     set_source_files_properties(DSStudio.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     target_sources(ds-studio-gui PRIVATE DSStudio.icns)
     set_target_properties(ds-studio-gui PROPERTIES MACOSX_BUNDLE_ICON_FILE "DSStudio.icns")

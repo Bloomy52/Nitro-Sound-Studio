@@ -12,6 +12,10 @@
 
 #include "StudioController.h"
 
+#ifdef Q_OS_MACOS
+void installMacMediaControls(StudioController &studio);
+#endif
+
 int main(int argc, char **argv)
 {
     // --smoke-test loads the window and quits (CI and packaging); --null-device plays in real time without sound.
@@ -35,6 +39,9 @@ int main(int argc, char **argv)
 
     QSettings settings;
     StudioController studio(&settings, nullDevice || smoke);
+#ifdef Q_OS_MACOS
+    if (!nullDevice && !smoke) installMacMediaControls(studio);
+#endif
     QQmlApplicationEngine engine;
     int qmlWarnings = 0;
     QObject::connect(&engine, &QQmlEngine::warnings, [&qmlWarnings](const QList<QQmlError> &list) {

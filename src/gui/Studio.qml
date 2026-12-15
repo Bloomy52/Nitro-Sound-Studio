@@ -64,6 +64,24 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Open]; onActivated: studio.browse() }
     Shortcut { sequences: [StandardKey.Find]; enabled: studio.hasArchive; onActivated: { search.forceActiveFocus(); search.selectAll() } }
     Shortcut { sequence: "Space"; enabled: studio.canPlay && !search.activeFocus; onActivated: studio.play() }
+    Shortcut {
+        sequence: "Toggle Media Play/Pause"
+        enabled: Qt.platform.os !== "osx" && studio.canPlay
+        autoRepeat: false
+        onActivated: studio.play()
+    }
+    Shortcut {
+        sequence: "Media Play"
+        enabled: Qt.platform.os !== "osx" && studio.canPlay && (!studio.active || studio.paused)
+        autoRepeat: false
+        onActivated: studio.play()
+    }
+    Shortcut {
+        sequence: "Media Pause"
+        enabled: Qt.platform.os !== "osx" && studio.active && !studio.paused
+        autoRepeat: false
+        onActivated: studio.play()
+    }
     Shortcut { sequence: "Escape"; onActivated: { if (search.activeFocus) list.forceActiveFocus(); else studio.stop() } }
     Shortcut { sequence: "Up"; enabled: !search.activeFocus; onActivated: studio.selectNext(-1) }
     Shortcut { sequence: "Down"; enabled: !search.activeFocus; onActivated: studio.selectNext(1) }
